@@ -41,6 +41,9 @@ type Authority struct {
 	Root        bool
 	Certificate *x509.Certificate
 	CRL         *x509.RevocationList
+	// Revoked certificates in the register; only Authorities sets it. More than
+	// those of the CRL: a revocation is not published yet.
+	Revoked int
 }
 
 // Entry is a certificate in the register.
@@ -59,6 +62,12 @@ type Revocation struct {
 	At     time.Time
 	Reason ca.Reason
 	By     string
+}
+
+// ID of the entry: the SHA-256 of its certificate.
+func (e Entry) ID() []byte {
+	sum := sha256.Sum256(e.Certificate.Raw)
+	return sum[:]
 }
 
 // Status of an entry.
@@ -115,37 +124,42 @@ func (r *Register) Record(ctx context.Context, e Entry) error {
 	})
 }
 
-// Revoke marks a certificate as revoked now. Its CA's next CRL has it.
-func (r *Register) Revoke(ctx context.Context, authority, serial string, reason ca.Reason, by string) error {
+// Revoke marks a certificate, by its SHA-256, as revoked now. Its CA's next CRL
+// has it.
+func (r *Register) Revoke(ctx context.Context, id []byte, reason ca.Reason, by string) (Entry, error) {
 	if err := reason.Check(); err != nil {
-		return err
+		return Entry{}, err
 	}
 	if by == "" {
-		return errors.New("a revocation needs who approved it")
+		return Entry{}, errors.New("a revocation needs who approved it")
 	}
-	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if _, _, err := onlineAuthority(ctx, tx, authority, false); err != nil {
+	var entry Entry
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		var err error
+		if entry, err = readEntry(ctx, tx, id, ` FOR UPDATE`); err != nil {
 			return err
 		}
-		var revoked bool
-		err := tx.QueryRow(ctx, `SELECT revoked_at IS NOT NULL FROM certificates
-			WHERE authority = $1 AND serial = $2 FOR UPDATE`, authority, serial).Scan(&revoked)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("certificate %s of %s: %w", serial, authority, ErrNotFound)
+		if entry.Authority == "" {
+			return fmt.Errorf("a certificate that is only registered: %w", ErrOffline)
 		}
-		if err != nil {
-			return fmt.Errorf("read the certificate: %w", err)
+		if _, _, err := onlineAuthority(ctx, tx, entry.Authority, false); err != nil {
+			return err
 		}
-		if revoked {
-			return fmt.Errorf("certificate %s of %s: %w", serial, authority, ErrRevoked)
+		if entry.Revocation != nil {
+			return ErrRevoked
 		}
-		_, err = tx.Exec(ctx, `UPDATE certificates SET revoked_at = $3, revocation_reason = $4, revoked_by = $5
-			WHERE authority = $1 AND serial = $2`, authority, serial, r.now().UTC().Truncate(time.Second), reason, by)
+		entry.Revocation = &Revocation{At: r.now().UTC().Truncate(time.Second), Reason: reason, By: by}
+		_, err = tx.Exec(ctx, `UPDATE certificates SET revoked_at = $2, revocation_reason = $3, revoked_by = $4
+			WHERE sha256 = $1`, id, entry.Revocation.At, reason, by)
 		if err != nil {
 			return fmt.Errorf("revoke the certificate: %w", err)
 		}
 		return nil
 	})
+	if err != nil {
+		return Entry{}, err
+	}
+	return entry, nil
 }
 
 // IssueCRL gives sign the CA's next CRL number and its revoked certificates, and
@@ -239,14 +253,15 @@ func onlineAuthority(ctx context.Context, tx pgx.Tx, id string, lock bool) (*x50
 
 // Authorities of both providers, by identifier.
 func (r *Register) Authorities(ctx context.Context) ([]Authority, error) {
-	rows, err := r.pool.Query(ctx, `SELECT id, root, certificate, crl FROM authorities ORDER BY id`)
+	rows, err := r.pool.Query(ctx, `SELECT id, root, certificate, crl,
+		(SELECT count(*) FROM certificates WHERE authority = id AND revoked_at IS NOT NULL) FROM authorities ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("read the CAs: %w", err)
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Authority, error) {
 		var a Authority
 		var certificate, crl []byte
-		if err := row.Scan(&a.ID, &a.Root, &certificate, &crl); err != nil {
+		if err := row.Scan(&a.ID, &a.Root, &certificate, &crl, &a.Revoked); err != nil {
 			return a, err
 		}
 		var err error
@@ -278,16 +293,23 @@ func (r *Register) Entries(ctx context.Context) ([]Entry, error) {
 	return list, nil
 }
 
-// Entry is one certificate of a CA.
-func (r *Register) Entry(ctx context.Context, authority, serial string) (Entry, error) {
-	rows, err := r.pool.Query(ctx, `SELECT `+entryColumns+` FROM certificates
-		WHERE authority = $1 AND serial = $2`, authority, serial)
+// Entry is one certificate, by its SHA-256.
+func (r *Register) Entry(ctx context.Context, id []byte) (Entry, error) {
+	return readEntry(ctx, r.pool, id, "")
+}
+
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func readEntry(ctx context.Context, db querier, id []byte, lock string) (Entry, error) {
+	rows, err := db.Query(ctx, `SELECT `+entryColumns+` FROM certificates WHERE sha256 = $1`+lock, id)
 	if err != nil {
 		return Entry{}, fmt.Errorf("read the register: %w", err)
 	}
 	entry, err := pgx.CollectExactlyOneRow(rows, scanEntry)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Entry{}, fmt.Errorf("certificate %s of %s: %w", serial, authority, ErrNotFound)
+		return Entry{}, ErrNotFound
 	}
 	if err != nil {
 		return Entry{}, fmt.Errorf("read the register: %w", err)
@@ -315,7 +337,6 @@ func scanEntry(row pgx.CollectableRow) (Entry, error) {
 
 func insert(ctx context.Context, tx pgx.Tx, e Entry) error {
 	c := e.Certificate
-	sum := sha256.Sum256(c.Raw)
 	issuer, err := Name(c.RawIssuer)
 	if err != nil {
 		return err
@@ -333,7 +354,7 @@ func insert(ctx context.Context, tx pgx.Tx, e Entry) error {
 	_, err = tx.Exec(ctx, `INSERT INTO certificates (sha256, authority, serial, issuer, subject, not_before, not_after,
 		profile, holder, approved_by, csr_sha256, certificate, revoked_at, revocation_reason, revoked_by)
 		VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-		sum[:], e.Authority, Serial(c.SerialNumber), issuer, subject, c.NotBefore, c.NotAfter,
+		e.ID(), e.Authority, Serial(c.SerialNumber), issuer, subject, c.NotBefore, c.NotAfter,
 		e.Profile, e.Holder, e.ApprovedBy, e.CSRSHA256, c.Raw, at, reason, by)
 	if err != nil {
 		return fmt.Errorf("record the certificate %s: %w", Serial(c.SerialNumber), err)
