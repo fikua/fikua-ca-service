@@ -6,7 +6,7 @@ The online certification authority of Fikua Trust: it issues, revokes and publis
 
 ## State
 
-There is no service to run yet: only its core, as packages with tests, and the command that imports the register.
+The service runs, but it is not deployed yet.
 
 | Package | What | State |
 | --- | --- | --- |
@@ -14,8 +14,8 @@ There is no service to run yet: only its core, as packages with tests, and the c
 | `internal/ca` | The five certificate profiles, issuance from a CSR, CRLs | Done |
 | `internal/register` | Every certificate, its state and who approved it, and the CRL numbers (PostgreSQL, schema `pki`) | Done |
 | `internal/pkifolder` | The register of `pki.sh`, read from its files for the import | Done |
-| API | Issue, revoke and read the register, for the group `pki-operators`; audit events | To do |
-| CRLs | Every 24 hours and on each revocation, to the volume of `pki.fikua.com` | To do |
+| `internal/service` | Issue, revoke, and the CRLs: every 24 hours and on each revocation, to the volume of `pki.fikua.com` | Done |
+| `internal/api`, `internal/auth`, `internal/audit` | The API for the group `pki-operators`, with its audit events | Done |
 | Image and deployment | `fikua-platform-iac` | To do |
 
 ## Design
@@ -31,6 +31,52 @@ There is no service to run yet: only its core, as packages with tests, and the c
 - **Nothing deletes an entry.** The register keeps each one at least 7 years after it expires (EN 319 411-1, OVR-6.4.6-01).
 - **The roots are in the register, but only their operator uses them**, offline. The service refuses to revoke or to sign a CRL for them.
 - **Migrations are in the binary** and run when it opens the register. The tables have no schema in their names: the role's `search_path` gives it.
+
+- **A revocation stays even if its CRL fails.** The answer says `crl_published: false`, and the service tries again within 10 minutes.
+- **One instance only.** A second one could publish an older CRL over a later one.
+
+## API
+
+For the console's backend, on the internal network only. Every request needs an access token of the team's Keycloak realm with the group `pki-operators`. Errors are `{"error": "<code>", "error_description": "<text>"}`.
+
+| Operation | What |
+| --- | --- |
+| `GET /admin/v1/me` | Who the token is |
+| `GET /admin/v1/authorities` | The CAs, what each one issues, and its last CRL |
+| `GET /admin/v1/certificates` | The register, the newest first |
+| `GET /admin/v1/certificates/{id}` | One certificate, with its PEM and its chain. `id` is its SHA-256 |
+| `POST /admin/v1/certificates` | Issue from a CSR. The profile and the environment choose the CA |
+| `POST /admin/v1/certificates/{id}/revocation` | Revoke, with a `reason`, and publish the new CRL |
+| `GET /health` | Without a token: the database and the age of the CRLs |
+
+The body of an issuance has `profile`, `csr` (PEM) and the data of the profile:
+
+| Profile | Data |
+| --- | --- |
+| `person` | `person`: `given_name`, `surname`, and `national_id` or `passport` with `passport_country` |
+| `person_corporate` | The same, and `person.entity`: `name`, `id` |
+| `seal`, `wallet` | `holder`, `legal`: `country`, `entity`, `unit`, `common_name`; optional `environment` |
+| `access` | `environment`, `holder`, `legal`, and `contact`: `host`, `uris`, `emails` |
+
+The catalogue of audit events is in [`internal/audit`](internal/audit/audit.go).
+
+## Configuration
+
+`fikua-ca serve` does not start if a value is missing, a PIN is wrong, or an issuing CA of the register has no key in its token.
+
+| Variable | What | Default |
+| --- | --- | --- |
+| `DATABASE_URL` | PostgreSQL, role `pki` | |
+| `PKCS11_PIN_SANDBOX_QTSP`, `PKCS11_PIN_SANDBOX_ACCESS` | User PIN of each provider's token. The token's label is the provider; the key's label is the CA's folder | |
+| `PKCS11_LIBRARY` | The PKCS#11 library | `/usr/lib/softhsm/libsofthsm2.so` |
+| `OIDC_ISSUER`, `OIDC_JWKS_URL`, `OIDC_AUDIENCE` | The tokens that the API accepts | |
+| `OIDC_GROUP` | The administrators' group | `pki-operators` |
+| `CRL_DIR` | Where the CRLs are written: `<provider>/<CA>.crl` | |
+| `PKI_PUBLIC_URL` | Where they are published. It is in every certificate | `http://pki.fikua.com` |
+| `LISTEN_ADDR` | Address of the API | `:8080` |
+| `OTEL_*` | Telemetry ([convention](https://github.com/fikua/fikua-docs/blob/main/docs/infra/06_design_principles/conv-observability.md)) | Off |
+
+At its first start the service signs every CRL older than 24 hours. From then on, `pki.sh` must not issue from these CAs.
 
 ## Import of the register
 

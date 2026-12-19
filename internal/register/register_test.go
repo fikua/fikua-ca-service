@@ -2,81 +2,23 @@ package register
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"errors"
 	"math/big"
-	"os"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/fikua/fikua-ca-service/internal/ca"
+	"github.com/fikua/fikua-ca-service/internal/testpki"
 )
 
 const sealsID, rootID = "sandbox/ca-seals", "sandbox/root"
 
-func must[T any](v T, err error) T {
-	if err != nil {
-		panic(err)
-	}
-	return v
-}
-
-// connect gives a pool whose search_path is a new schema, as the service's role
-// has in production.
-func connect(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		if os.Getenv("CI") != "" {
-			t.Fatal("TEST_DATABASE_URL is not set")
-		}
-		t.Skip("TEST_DATABASE_URL is not set")
-	}
-	config, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := "t_" + strings.ToLower(rand.Text())
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(t.Context(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(t.Context(), "CREATE SCHEMA "+schema); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, err := pool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
-		if err != nil {
-			t.Error(err)
-		}
-		pool.Close()
-	})
-	return pool
-}
-
-func newCA(name string, serial int64, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey) {
-	key := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
-	c := &x509.Certificate{
-		SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: name},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(10, 0, 0),
-		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-	}
-	if parent == nil {
-		parent, parentKey = c, key
-	}
-	return must(x509.ParseCertificate(must(x509.CreateCertificate(rand.Reader, c, parent, &key.PublicKey, parentKey)))), key
-}
+func must[T any](v T, err error) T { return testpki.Must(v, err) }
 
 // fixture is a register with a root and a seals CA, whose keys are here.
 type fixture struct {
@@ -87,22 +29,22 @@ type fixture struct {
 
 func newFixture(t *testing.T) fixture {
 	t.Helper()
-	store, err := Open(t.Context(), connect(t))
+	store, err := Open(t.Context(), testpki.Connect(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, rootKey := newCA("Root", 1, nil, nil)
-	issuing, key := newCA("Seals", 2, root, rootKey)
-	f := fixture{Register: store, seals: must(ca.New(issuing, key, "https://pki.test/seals", ca.ProfileSeal))}
-	rootCRL := must(must(ca.New(root, rootKey, "https://pki.test/root")).CRL(big.NewInt(7), nil))
+	root := testpki.NewCA("Root", 1, nil)
+	issuing := testpki.NewCA("Seals", 2, root)
+	f := fixture{Register: store, seals: must(ca.New(issuing.Certificate, issuing.Key, "https://pki.test/seals", ca.ProfileSeal))}
+	rootCRL := must(must(ca.New(root.Certificate, root.Key, "https://pki.test/root")).CRL(big.NewInt(7), nil))
 	f.snapshot = Snapshot{
 		Authorities: []Authority{
-			{ID: rootID, Root: true, Certificate: root, CRL: rootCRL},
-			{ID: sealsID, Certificate: issuing, CRL: must(f.seals.CRL(big.NewInt(10), nil))},
+			{ID: rootID, Root: true, Certificate: root.Certificate, CRL: rootCRL},
+			{ID: sealsID, Certificate: issuing.Certificate, CRL: must(f.seals.CRL(big.NewInt(10), nil))},
 		},
 		Entries: []Entry{
-			{Authority: rootID, Profile: ProfileRoot, ApprovedBy: "pki.sh", Certificate: root},
-			{Authority: rootID, Profile: ProfileIssuingCA, ApprovedBy: "pki.sh", Certificate: issuing},
+			{Authority: rootID, Profile: ProfileRoot, ApprovedBy: "pki.sh", Certificate: root.Certificate},
+			{Authority: rootID, Profile: ProfileIssuingCA, ApprovedBy: "pki.sh", Certificate: issuing.Certificate},
 			f.issue("fikua-sign:imported"),
 		},
 	}
@@ -110,8 +52,7 @@ func newFixture(t *testing.T) fixture {
 }
 
 func (f fixture) issue(holder string) Entry {
-	key := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
-	csr := must(x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key))
+	csr := testpki.CSR()
 	hash := sha256.Sum256(csr)
 	return Entry{
 		Authority: sealsID, Profile: ca.ProfileSeal, Holder: holder, ApprovedBy: "admin", CSRSHA256: hash[:],
@@ -139,7 +80,16 @@ func wantError(t *testing.T, err, want error) {
 	}
 }
 
-func serialOf(e Entry) string { return Serial(e.Certificate.SerialNumber) }
+// other imports a certificate that is only registered.
+func (f fixture) other(t *testing.T) Entry {
+	t.Helper()
+	e := Entry{Profile: ProfileListSigner, ApprovedBy: "pki.sh", Certificate: testpki.NewCA("Signer", 9, nil).Certificate}
+	f.snapshot.Entries = append(f.snapshot.Entries, e)
+	if _, err := f.Import(t.Context(), f.snapshot); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
 
 func TestOpenAgainKeepsTheRegister(t *testing.T) {
 	f := newFixture(t)
@@ -169,18 +119,23 @@ func TestRecordRevokeAndCRL(t *testing.T) {
 	if err := f.Record(ctx, issued); err == nil {
 		t.Error("the same certificate was recorded twice")
 	}
-	if err := f.Revoke(ctx, sealsID, serialOf(issued), "keyCompromise", "admin"); err != nil {
+	revoked, err := f.Revoke(ctx, issued.ID(), "keyCompromise", "admin")
+	if err != nil {
 		t.Fatal(err)
 	}
-	wantError(t, f.Revoke(ctx, sealsID, serialOf(issued), "superseded", "other"), ErrRevoked)
+	_, err = f.Revoke(ctx, issued.ID(), "superseded", "other")
+	wantError(t, err, ErrRevoked)
+	if authorities, err := f.Authorities(ctx); err != nil || authorities[0].Revoked != 1 || authorities[1].Revoked != 0 {
+		t.Errorf("revoked of each CA: %+v, %v", authorities, err)
+	}
 
-	got, err := f.Entry(ctx, sealsID, serialOf(issued))
+	got, err := f.Entry(ctx, issued.ID())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !got.Certificate.Equal(issued.Certificate) || got.Holder != issued.Holder || got.ApprovedBy != "admin" ||
 		string(got.CSRSHA256) != string(issued.CSRSHA256) || got.Profile != ca.ProfileSeal ||
-		got.Revocation == nil || got.Revocation.Reason != "keyCompromise" || got.Revocation.By != "admin" {
+		got.Revocation == nil || *got.Revocation != *revoked.Revocation || got.Revocation.Reason != "keyCompromise" || got.Revocation.By != "admin" {
 		t.Errorf("entry: %+v", got)
 	}
 
@@ -213,8 +168,8 @@ func TestCRLNumbers(t *testing.T) {
 		t.Error("a CRL with another number was kept")
 	}
 	if _, err := f.IssueCRL(t.Context(), sealsID, func(number *big.Int, _ []ca.Revoked) (*x509.RevocationList, error) {
-		other, key := newCA("Other", 2, nil, nil)
-		return must(ca.New(other, key, "https://pki.test/other")).CRL(number, nil)
+		other := testpki.NewCA("Other", 2, nil)
+		return must(ca.New(other.Certificate, other.Key, "https://pki.test/other")).CRL(number, nil)
 	}); err == nil {
 		t.Error("a CRL of another CA was kept")
 	}
@@ -247,16 +202,27 @@ func TestRefusals(t *testing.T) {
 	f := newFixture(t)
 	f.load(t)
 	ctx := t.Context()
-	wantError(t, f.Revoke(ctx, rootID, "02", "superseded", "admin"), ErrOffline)
-	wantError(t, f.Revoke(ctx, "sandbox/ca-none", "02", "superseded", "admin"), ErrNotFound)
-	wantError(t, f.Revoke(ctx, sealsID, "02", "superseded", "admin"), ErrNotFound)
-	wantError(t, f.Revoke(ctx, sealsID, "02", "certificateHold", "admin"), ca.ErrInvalid)
-	if f.Revoke(ctx, sealsID, serialOf(f.snapshot.Entries[2]), "superseded", "") == nil {
+	root, signer, leaf := f.snapshot.Entries[0], f.other(t), f.snapshot.Entries[2]
+	for name, c := range map[string]struct {
+		id     []byte
+		reason ca.Reason
+		want   error
+	}{
+		"of a root":         {root.ID(), "superseded", ErrOffline},
+		"only registered":   {signer.ID(), "superseded", ErrOffline},
+		"not there":         {[]byte("none"), "superseded", ErrNotFound},
+		"an unknown reason": {leaf.ID(), "certificateHold", ca.ErrInvalid},
+	} {
+		if _, err := f.Revoke(ctx, c.id, c.reason, "admin"); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
+	}
+	if _, err := f.Revoke(ctx, leaf.ID(), "superseded", ""); err == nil {
 		t.Error("a revocation without who approved it")
 	}
 	_, err := f.IssueCRL(ctx, rootID, f.seals.CRL)
 	wantError(t, err, ErrOffline)
-	_, err = f.Entry(ctx, sealsID, "02")
+	_, err = f.Entry(ctx, []byte("none"))
 	wantError(t, err, ErrNotFound)
 
 	for name, change := range map[string]func(*Entry){
@@ -265,7 +231,7 @@ func TestRefusals(t *testing.T) {
 		"no CSR hash": func(e *Entry) { e.CSRSHA256 = nil },
 		"of a root":   func(e *Entry) { e.Authority = rootID },
 		"of no CA":    func(e *Entry) { e.Authority = "" },
-		"another CA":  func(e *Entry) { e.Certificate, _ = newCA("Other", 3, nil, nil) },
+		"another CA":  func(e *Entry) { e.Certificate = testpki.NewCA("Other", 3, nil).Certificate },
 	} {
 		e := f.issue("external:system")
 		change(&e)
@@ -292,7 +258,7 @@ func TestImportAgain(t *testing.T) {
 	if result, err := f.Import(t.Context(), f.snapshot); err != nil || result != (ImportResult{Added: 1, Revoked: 1}) {
 		t.Fatalf("the next snapshot: %+v, %v", result, err)
 	}
-	got, err := f.Entry(t.Context(), sealsID, serialOf(*entry))
+	got, err := f.Entry(t.Context(), entry.ID())
 	if err != nil || got.Revocation == nil || *got.Revocation != *entry.Revocation {
 		t.Errorf("revocation: %+v, %v", got.Revocation, err)
 	}
@@ -306,7 +272,8 @@ func TestImportRefusesAFolderThatIsBehind(t *testing.T) {
 	for name, use := range map[string]func(context.Context, fixture) error{
 		"issued": func(ctx context.Context, f fixture) error { return f.Record(ctx, f.issue("external:system")) },
 		"revoked": func(ctx context.Context, f fixture) error {
-			return f.Revoke(ctx, sealsID, serialOf(f.snapshot.Entries[2]), "superseded", "admin")
+			_, err := f.Revoke(ctx, f.snapshot.Entries[2].ID(), "superseded", "admin")
+			return err
 		},
 		"CRL": func(ctx context.Context, f fixture) error {
 			_, err := f.IssueCRL(ctx, sealsID, f.seals.CRL)
@@ -328,7 +295,7 @@ func TestImportRefusesAFolderThatIsBehind(t *testing.T) {
 			f.snapshot.Entries = append(f.snapshot.Entries, f.issue("external:late"))
 			_, err := f.Import(t.Context(), f.snapshot)
 			wantError(t, err, ErrBehind)
-			_, err = f.Entry(t.Context(), sealsID, serialOf(f.snapshot.Entries[3]))
+			_, err = f.Entry(t.Context(), f.snapshot.Entries[3].ID())
 			wantError(t, err, ErrNotFound)
 		})
 	}

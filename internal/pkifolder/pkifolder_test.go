@@ -1,11 +1,7 @@
 package pkifolder
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
 	"math/big"
@@ -17,16 +13,12 @@ import (
 
 	"github.com/fikua/fikua-ca-service/internal/ca"
 	"github.com/fikua/fikua-ca-service/internal/register"
+	"github.com/fikua/fikua-ca-service/internal/testpki"
 )
 
 const indexTime = "060102150405Z"
 
-func must[T any](v T, err error) T {
-	if err != nil {
-		panic(err)
-	}
-	return v
-}
+func must[T any](v T, err error) T { return testpki.Must(v, err) }
 
 func write(t *testing.T, file, text string) {
 	t.Helper()
@@ -40,19 +32,6 @@ func write(t *testing.T, file, text string) {
 
 func toPEM(kind string, der []byte) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der}))
-}
-
-func newCA(name string, serial int64, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey) {
-	key := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
-	template := &x509.Certificate{
-		SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: name},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(10, 0, 0),
-		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-	}
-	if parent == nil {
-		parent, parentKey = template, key
-	}
-	return must(x509.ParseCertificate(must(x509.CreateCertificate(rand.Reader, template, parent, &key.PublicKey, parentKey)))), key
 }
 
 func indexLine(c *x509.Certificate, revocation string) string {
@@ -75,15 +54,14 @@ type folder struct {
 func newFolder(t *testing.T) folder {
 	t.Helper()
 	dir := t.TempDir()
-	root, rootKey := newCA("Root", 0x10, nil, nil)
-	seals, sealsKey := newCA("Seals", 0x11, root, rootKey)
-	rootAuthority := must(ca.New(root, rootKey, "https://pki.test/root"))
-	authority := must(ca.New(seals, sealsKey, "https://pki.test/seals", ca.ProfileSeal))
+	rootCA := testpki.NewCA("Root", 0x10, nil)
+	sealsCA := testpki.NewCA("Seals", 0x11, rootCA)
+	root, seals := rootCA.Certificate, sealsCA.Certificate
+	rootAuthority := must(ca.New(root, rootCA.Key, "https://pki.test/root"))
+	authority := must(ca.New(seals, sealsCA.Key, "https://pki.test/seals", ca.ProfileSeal))
 
 	issue := func(holder string) *x509.Certificate {
-		key := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
-		csr := must(x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key))
-		return must(authority.IssueSeal(csr, holder, "", ca.Legal{
+		return must(authority.IssueSeal(testpki.CSR(), holder, "", ca.Legal{
 			Country: "ES", Entity: ca.Entity{Name: "Entitat, S.L. (TEST)", ID: "VATES-B00000000"}, Name: "Segell (TEST)",
 		}))
 	}
