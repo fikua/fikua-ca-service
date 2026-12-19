@@ -1,0 +1,35 @@
+name: CI
+
+# Shared workflows: fikua/fikua-platform-ci-workflows (ADR 0018).
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/go-ci.yml@a12adf800eb4022947e0108d50ffcbf355300098  # v2.2.0
+    with:
+      # The CAs' keys are tested in a real SoftHSM2 token (fikua-docs ADR 0024).
+      apt-packages: softhsm2
+
+  gitleaks:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/gitleaks.yml@a12adf800eb4022947e0108d50ffcbf355300098  # v2.2.0
+
+  sonar:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/sonar.yml@a12adf800eb4022947e0108d50ffcbf355300098  # v2.2.0
+    with:
+      apt-packages: softhsm2
+      coverpkg: ./internal/...
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
