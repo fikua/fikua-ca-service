@@ -2,6 +2,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
@@ -33,6 +34,28 @@ type Config struct {
 // missing or wrong value.
 func FromEnv(providers []string) (Config, error) { return parse(os.Getenv, providers) }
 
+const (
+	listenDefault  = ":8080"
+	libraryDefault = "/usr/lib/softhsm/libsofthsm2.so"
+)
+
+func pinName(provider string) string {
+	return "PKCS11_PIN_" + strings.ToUpper(strings.ReplaceAll(provider, "-", "_"))
+}
+
+// Listen is the address of the service, for its health check.
+func Listen() string { return cmp.Or(strings.TrimSpace(os.Getenv("LISTEN_ADDR")), listenDefault) }
+
+// Token is the library and the user PIN of one provider's token, for a command
+// that needs nothing else.
+func Token(provider string) (library, pin string, err error) {
+	pin = strings.TrimSpace(os.Getenv(pinName(provider)))
+	if pin == "" {
+		return "", "", fmt.Errorf("%s is required", pinName(provider))
+	}
+	return cmp.Or(strings.TrimSpace(os.Getenv("PKCS11_LIBRARY")), libraryDefault), pin, nil
+}
+
 func parse(get func(string) string, providers []string) (Config, error) {
 	var errs []error
 	value := func(name, fallback string) string {
@@ -55,19 +78,19 @@ func parse(get func(string) string, providers []string) (Config, error) {
 		return v
 	}
 	c := Config{
-		Listen:        value("LISTEN_ADDR", ":8080"),
+		Listen:        value("LISTEN_ADDR", listenDefault),
 		DatabaseURL:   value("DATABASE_URL", ""),
 		Issuer:        address("OIDC_ISSUER"),
 		JWKSURL:       address("OIDC_JWKS_URL"),
 		Audience:      value("OIDC_AUDIENCE", ""),
 		Group:         value("OIDC_GROUP", "pki-operators"),
-		PKCS11Library: value("PKCS11_LIBRARY", "/usr/lib/softhsm/libsofthsm2.so"),
+		PKCS11Library: value("PKCS11_LIBRARY", libraryDefault),
 		PINs:          make(map[string]string, len(providers)),
 		PublicURL:     address("PKI_PUBLIC_URL"),
 		CRLDir:        value("CRL_DIR", ""),
 	}
 	for _, provider := range providers {
-		c.PINs[provider] = value("PKCS11_PIN_"+strings.ToUpper(strings.ReplaceAll(provider, "-", "_")), "")
+		c.PINs[provider] = value(pinName(provider), "")
 	}
 	return c, errors.Join(errs...)
 }

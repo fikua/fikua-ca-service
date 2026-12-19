@@ -1,0 +1,50 @@
+name: Scheduled release
+
+# A patch release every Monday when one is needed (fikua-platform-ci-workflows,
+# "Scheduled release"): main changed since the last vX.Y.Z, or that image has
+# fixable HIGH/CRITICAL OS findings. Deploying it is a pull request in
+# fikua-platform-iac.
+on:
+  schedule:
+    - cron: '0 6 * * 1'  # Monday 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    permissions:
+      contents: read
+      packages: read
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/release-check.yml@a12adf800eb4022947e0108d50ffcbf355300098  # v2.2.0
+    with:
+      image: fikua-ca-service
+
+  test:
+    needs: check
+    if: needs.check.outputs.version != ''
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/go-ci.yml@a12adf800eb4022947e0108d50ffcbf355300098  # v2.2.0
+    with:
+      apt-packages: softhsm2
+      postgres: true
+
+  image:
+    needs: [check, test]
+    permissions:
+      contents: read
+      packages: write
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/image-release.yml@a12adf800eb4022947e0108d50ffcbf355300098  # v2.2.0
+    with:
+      image: fikua-ca-service
+      version: ${{ needs.check.outputs.version }}
+      platforms: linux/amd64
+      dockerhub: false
+
+  release:
+    needs: [check, image]
+    permissions:
+      contents: write
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/github-release.yml@a12adf800eb4022947e0108d50ffcbf355300098  # v2.2.0
+    with:
+      version: ${{ needs.check.outputs.version }}

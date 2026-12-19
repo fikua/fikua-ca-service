@@ -30,3 +30,25 @@ func TestParse(t *testing.T) {
 		}
 	}
 }
+
+func TestToken(t *testing.T) {
+	t.Setenv("PKCS11_PIN_SANDBOX_QTSP", "1234")
+	t.Setenv("PKCS11_LIBRARY", "")
+	if library, pin, err := Token("sandbox-qtsp"); err != nil || pin != "1234" || library != libraryDefault {
+		t.Errorf("%s %s %v", library, pin, err)
+	}
+	if _, _, err := Token("sandbox-access"); err == nil || !strings.Contains(err.Error(), "PKCS11_PIN_SANDBOX_ACCESS") {
+		t.Errorf("error: %v", err)
+	}
+}
+
+func TestListen(t *testing.T) {
+	t.Setenv("LISTEN_ADDR", "")
+	if Listen() != ":8080" {
+		t.Error(Listen())
+	}
+	t.Setenv("LISTEN_ADDR", ":9000")
+	if Listen() != ":9000" {
+		t.Error(Listen())
+	}
+}

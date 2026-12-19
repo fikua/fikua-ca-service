@@ -5,7 +5,7 @@
 // name from the catalogue below and only the attributes the catalogue lists.
 // The platform Collector archives it for five years in a locked bucket, where
 // nothing can be corrected: an event or attribute is added here only after the
-// catalogue has been reviewed.
+// catalogue has been reviewed (2026-12-19, Oriol Canadés).
 //
 //	event.name            when                                         attributes
 //	certificate.issued    a certificate was issued and registered      admin.id, ca.id, certificate.serial, certificate.profile, csr.sha256
