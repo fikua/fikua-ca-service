@@ -33,21 +33,24 @@ func migrate(ctx context.Context, pool *pgxpool.Pool) error {
 			return err
 		}
 		for _, file := range files {
-			tag, err := tx.Exec(ctx, `INSERT INTO schema_migrations (name) VALUES ($1) ON CONFLICT DO NOTHING`, file)
-			if err != nil {
-				return err
-			}
-			if tag.RowsAffected() == 0 {
-				continue
-			}
-			sql, err := migrations.ReadFile(file)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, string(sql)); err != nil {
+			if err := apply(ctx, tx, file); err != nil {
 				return fmt.Errorf("%s: %w", file, err)
 			}
 		}
 		return nil
 	})
+}
+
+// apply runs a migration, unless it has already run.
+func apply(ctx context.Context, tx pgx.Tx, file string) error {
+	tag, err := tx.Exec(ctx, `INSERT INTO schema_migrations (name) VALUES ($1) ON CONFLICT DO NOTHING`, file)
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
+	}
+	sql, err := migrations.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, string(sql))
+	return err
 }

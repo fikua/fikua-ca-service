@@ -213,45 +213,64 @@ func describe(dir string, a register.Authority, entries []register.Entry) error 
 		}
 		return nil
 	}
-	lines, err := readLines(filepath.Join(dir, "issued.tsv"))
+	issued, err := readIssued(dir)
 	if err != nil {
 		return err
 	}
-	if len(lines) == 0 || lines[0] != "serial\tissued\tprofile\tkey\tsubject" {
-		return errors.New("issued.tsv does not have its header")
-	}
-	bySerial := make(map[string][]string, len(lines))
-	for n, line := range lines[1:] {
-		fields := strings.Split(line, "\t")
-		if len(fields) != 5 {
-			return fmt.Errorf("issued.tsv, line %d: %d fields, not 5", n+2, len(fields))
-		}
-		bySerial[fields[0]] = fields
-	}
-	if len(lines)-1 != len(entries) || len(bySerial) != len(entries) {
-		return fmt.Errorf("issued.tsv has %d certificates and index.txt has %d", len(bySerial), len(entries))
+	if len(issued) != len(entries) {
+		return fmt.Errorf("issued.tsv has %d certificates and index.txt has %d", len(issued), len(entries))
 	}
 	for i := range entries {
-		e := &entries[i]
-		serial := register.Serial(e.Certificate.SerialNumber)
-		fields, ok := bySerial[serial]
+		serial := register.Serial(entries[i].Certificate.SerialNumber)
+		fields, ok := issued[serial]
 		if !ok {
 			return fmt.Errorf("%s is not in issued.tsv", serial)
 		}
-		e.Profile, e.Holder = ca.Profile(fields[2]), fields[3]
-		if !slices.Contains(leafProfiles, e.Profile) {
-			return fmt.Errorf("%s: unknown profile %q", serial, e.Profile)
-		}
-		if !holderFormat.MatchString(e.Holder) {
-			return fmt.Errorf("%s: unknown holder %q", serial, e.Holder)
-		}
-		subject, err := register.Name(e.Certificate.RawSubject)
-		if err != nil {
+		if err := describeLeaf(&entries[i], fields); err != nil {
 			return fmt.Errorf("%s: %w", serial, err)
 		}
-		if subject != fields[4] {
-			return fmt.Errorf("%s: issued.tsv has another subject than its certificate", serial)
+	}
+	return nil
+}
+
+// readIssued gives the fields of issued.tsv (serial, issued, profile, key,
+// subject) by serial number.
+func readIssued(dir string) (map[string][]string, error) {
+	lines, err := readLines(filepath.Join(dir, "issued.tsv"))
+	if err != nil {
+		return nil, err
+	}
+	if len(lines) == 0 || lines[0] != "serial\tissued\tprofile\tkey\tsubject" {
+		return nil, errors.New("issued.tsv does not have its header")
+	}
+	issued := make(map[string][]string, len(lines))
+	for n, line := range lines[1:] {
+		fields := strings.Split(line, "\t")
+		if len(fields) != 5 {
+			return nil, fmt.Errorf("issued.tsv, line %d: %d fields, not 5", n+2, len(fields))
 		}
+		if _, twice := issued[fields[0]]; twice {
+			return nil, fmt.Errorf("issued.tsv has %s twice", fields[0])
+		}
+		issued[fields[0]] = fields
+	}
+	return issued, nil
+}
+
+func describeLeaf(e *register.Entry, fields []string) error {
+	e.Profile, e.Holder = ca.Profile(fields[2]), fields[3]
+	if !slices.Contains(leafProfiles, e.Profile) {
+		return fmt.Errorf("unknown profile %q", e.Profile)
+	}
+	if !holderFormat.MatchString(e.Holder) {
+		return fmt.Errorf("unknown holder %q", e.Holder)
+	}
+	subject, err := register.Name(e.Certificate.RawSubject)
+	if err != nil {
+		return err
+	}
+	if subject != fields[4] {
+		return errors.New("issued.tsv has another subject than its certificate")
 	}
 	return nil
 }

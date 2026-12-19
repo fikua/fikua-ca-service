@@ -153,15 +153,15 @@ func TestRead(t *testing.T) {
 
 // Every disagreement between the files stops the import.
 func TestReadRefusesFilesThatDisagree(t *testing.T) {
-	replace := func(file, old, new string) func(*testing.T, folder) {
+	replace := func(file, before, after string) func(*testing.T, folder) {
 		return func(t *testing.T, f folder) {
 			path := filepath.Join(f.seals, file)
 			text := string(must(os.ReadFile(path)))
-			old, new := strings.ReplaceAll(old, "VALID", f.valid), strings.ReplaceAll(new, "VALID", f.valid)
-			if !strings.Contains(text, old) {
-				t.Fatalf("%s does not have %q", file, old)
+			from, to := strings.ReplaceAll(before, "VALID", f.valid), strings.ReplaceAll(after, "VALID", f.valid)
+			if !strings.Contains(text, from) {
+				t.Fatalf("%s does not have %q", file, from)
 			}
-			write(t, path, strings.Replace(text, old, new, 1))
+			write(t, path, strings.Replace(text, from, to, 1))
 		}
 	}
 	copyFile := func(from, to string) func(*testing.T, folder) {
