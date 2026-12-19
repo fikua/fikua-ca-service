@@ -17,6 +17,7 @@ jobs:
     with:
       # The CAs' keys are tested in a real SoftHSM2 token (fikua-docs ADR 0024).
       apt-packages: softhsm2
+      postgres: true
 
   gitleaks:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
@@ -30,6 +31,7 @@ jobs:
     uses: fikua/fikua-platform-ci-workflows/.github/workflows/sonar.yml@a12adf800eb4022947e0108d50ffcbf355300098  # v2.2.0
     with:
       apt-packages: softhsm2
+      postgres: true
       coverpkg: ./internal/...
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
