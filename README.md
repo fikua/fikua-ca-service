@@ -6,7 +6,7 @@ The online certification authority of Fikua Trust: it issues, revokes and publis
 
 ## State
 
-The service runs, but it is not deployed yet.
+The service and its image are done. It is not in production yet.
 
 | Package | What | State |
 | --- | --- | --- |
@@ -16,7 +16,8 @@ The service runs, but it is not deployed yet.
 | `internal/pkifolder` | The register of `pki.sh`, read from its files for the import | Done |
 | `internal/service` | Issue, revoke, and the CRLs: every 24 hours and on each revocation, to the volume of `pki.fikua.com` | Done |
 | `internal/api`, `internal/auth`, `internal/audit` | The API for the group `pki-operators`, with its audit events | Done |
-| Image and deployment | `fikua-platform-iac` | To do |
+| `Dockerfile` | `ghcr.io/fikua/fikua-ca-service`, with SoftHSM2, for `linux/amd64` | Done |
+| Deployment | `projects/fikua-ca-service` in `fikua-platform-iac` | To do |
 
 ## Design
 
@@ -88,6 +89,26 @@ DATABASE_URL=postgres://… fikua-ca import-register <pki folder>
 The folder is `pki/` of `fikua-platform-iac`. The certificates, `index.txt`, `issued.tsv`, `crlnumber` and the last CRL of each CA must agree, or nothing is imported. The files do not say who approved a certificate, so the register has `pki.sh` there.
 
 The import can run again while `pki.sh` still issues: it adds what is new. Once the service issues, revokes or signs a CRL, the folder is behind and the import is refused.
+
+## Import of the CAs' keys
+
+Once for each issuing CA, after the register. The provider's token must exist. The key comes on the standard input, as PEM, and is never written outside the token.
+
+```bash
+softhsm2-util --init-token --free --label sandbox-qtsp --pin … --so-pin …
+… | DATABASE_URL=… PKCS11_PIN_SANDBOX_QTSP=… fikua-ca import-key sandbox-qtsp/ca-seals
+```
+
+`import-key` refuses a key that is not the one of the CA's certificate in the register. After the import it signs a test CRL and verifies it; that CRL is not kept. The steps in production are in `projects/fikua-ca-service` of `fikua-platform-iac`.
+
+## Image
+
+| Folder | What |
+| --- | --- |
+| `/var/lib/softhsm/tokens` | The tokens. **Their files are the CAs' keys**, encrypted with the PIN: back them up |
+| `/var/lib/fikua-ca/crl` | The published CRLs. The service writes them again if they are lost |
+
+It runs as uid 65532 and needs one `softhsm2-util --init-token` per provider. `fikua-ca healthcheck` is its health check.
 
 ## Development
 

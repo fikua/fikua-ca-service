@@ -6,10 +6,14 @@ import (
 	"crypto"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -29,6 +33,8 @@ import (
 
 const usage = `usage:
   fikua-ca serve                          the API and the CRLs (README, configuration)
+  fikua-ca healthcheck                    GET /health of the service in this container
+  fikua-ca import-key <provider>/<CA>     put the CA's key (PEM, standard input) in its token
   fikua-ca check-register <pki folder>    read and cross-check the folder; no database
   fikua-ca import-register <pki folder>   the same, and import it (DATABASE_URL)`
 
@@ -46,6 +52,10 @@ func run(ctx context.Context, args []string) error {
 	switch {
 	case len(args) == 1 && args[0] == "serve":
 		return serve(ctx)
+	case len(args) == 1 && args[0] == "healthcheck":
+		return healthcheck(ctx)
+	case len(args) == 2 && args[0] == "import-key":
+		return importKey(ctx, args[1])
 	case len(args) == 2 && args[0] == "check-register":
 		_, err := readFolder(args[1])
 		return err
@@ -70,11 +80,7 @@ func importRegister(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	url := os.Getenv("DATABASE_URL")
-	if url == "" {
-		return errors.New("DATABASE_URL is not set")
-	}
-	pool, store, err := openRegister(ctx, url)
+	pool, store, err := openRegister(ctx, os.Getenv("DATABASE_URL"))
 	if err != nil {
 		return err
 	}
@@ -87,14 +93,17 @@ func importRegister(ctx context.Context, dir string) error {
 	return nil
 }
 
-func openRegister(ctx context.Context, url string) (*pgxpool.Pool, *register.Register, error) {
-	config, err := pgxpool.ParseConfig(url)
+func openRegister(ctx context.Context, dsn string) (*pgxpool.Pool, *register.Register, error) {
+	if dsn == "" {
+		return nil, nil, errors.New("DATABASE_URL is not set")
+	}
+	poolConfig, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		// Its text may have the URL, with the password.
 		return nil, nil, errors.New("DATABASE_URL is not valid")
 	}
-	config.ConnConfig.Tracer = otelpgx.NewTracer(otelpgx.WithDisableAcquireTracer())
-	pool, err := pgxpool.NewWithConfig(ctx, config)
+	poolConfig.ConnConfig.Tracer = otelpgx.NewTracer(otelpgx.WithDisableAcquireTracer())
+	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -104,6 +113,62 @@ func openRegister(ctx context.Context, url string) (*pgxpool.Pool, *register.Reg
 		return nil, nil, err
 	}
 	return pool, store, nil
+}
+
+func importKey(ctx context.Context, id string) error {
+	provider, _, _ := strings.Cut(id, "/")
+	library, pin, err := config.Token(provider)
+	if err != nil {
+		return err
+	}
+	pem, err := io.ReadAll(io.LimitReader(os.Stdin, 64<<10))
+	if err != nil {
+		return err
+	}
+	pool, store, err := openRegister(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	module, err := token.Load(library)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = module.Close() }()
+	hsm, err := module.Open(provider, pin)
+	if err != nil {
+		return err
+	}
+	if err := service.ImportKey(ctx, store, hsm, id, pem); err != nil {
+		return err
+	}
+	fmt.Printf("%s: its key is in the token, and a test CRL signed with it verifies\n", id)
+	return nil
+}
+
+// healthcheck is the image's HEALTHCHECK (DEP-10): 200 is healthy.
+func healthcheck(ctx context.Context) error {
+	_, port, err := net.SplitHostPort(config.Listen())
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	// It never leaves the container.
+	address := url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", port), Path: "/health"}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address.String(), nil)
+	if err != nil {
+		return err
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return err
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("unhealthy: %d", response.StatusCode)
+	}
+	return nil
 }
 
 func serve(ctx context.Context) (err error) {

@@ -1,11 +1,15 @@
 name: CI
 
-# Shared workflows: fikua/fikua-platform-ci-workflows (ADR 0018).
+# Shared workflows: fikua/fikua-platform-ci-workflows (ADR 0018). Publishes
+# ghcr.io/fikua/fikua-ca-service on every push to main and every release, once
+# the tests pass; deploying it is a separate step (fikua-platform-iac).
 on:
   push:
     branches: [main]
     paths-ignore: ['**.md']
   pull_request:
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -35,3 +39,16 @@ jobs:
       coverpkg: ./internal/...
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  image:
+    needs: test
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
+    uses: fikua/fikua-platform-ci-workflows/.github/workflows/image-release.yml@a12adf800eb4022947e0108d50ffcbf355300098  # v2.2.0
+    with:
+      image: fikua-ca-service
+      # The VPS only: PKCS#11 needs cgo, and an emulated arm64 build is slow.
+      platforms: linux/amd64
+      dockerhub: false
