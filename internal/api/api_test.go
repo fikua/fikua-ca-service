@@ -188,18 +188,19 @@ func parse(t *testing.T, text any) *x509.Certificate {
 	return testpki.Must(x509.ParseCertificate(block.Bytes))
 }
 
+type issuance struct {
+	body      object
+	authority string
+	holder    string
+	subject   []string // what it must have
+}
+
 func TestIssueAndRevoke(t *testing.T) {
 	f := newFixture(t)
-	admin := f.token(nil)
 	person := object{"given_name": "Núria", "surname": "Prova", "national_id": "12345678Z"}
 	corporate := object{"given_name": "Núria", "surname": "Prova", "passport": "AB12345", "passport_country": "FR",
 		"entity": object{"name": "Entitat", "id": "VATES-B00000000"}}
-	for name, c := range map[string]struct {
-		body          object
-		authority     string
-		holder        string
-		subjectHasAll []string
-	}{
+	for name, c := range map[string]issuance{
 		"person":    {object{"profile": "person", "person": person}, "sandbox-qtsp/ca-persons", "p12:console", []string{"IDCES-12345678Z"}},
 		"corporate": {object{"profile": "person_corporate", "person": corporate}, "sandbox-qtsp/ca-persons", "p12:console", []string{"PASFR-AB12345", "O=Entitat"}},
 		"seal": {object{"profile": "seal", "environment": "stg", "holder": "fikua-sign:x-stg-001", "legal": legal()},
@@ -211,58 +212,67 @@ func TestIssueAndRevoke(t *testing.T) {
 			"sandbox-access/ca-access-dev", "external:verifier", []string{"CN=Servei"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c.body["csr"] = csr()
 			f.events.take()
-			status, got, raw := f.call(t, admin, "POST", "/admin/v1/certificates", c.body)
-			if status != http.StatusCreated {
-				t.Fatalf("%d: %s", status, raw)
-			}
-			if got["authority"] != c.authority || got["holder"] != c.holder || got["approved_by"] != adminID || got["status"] != "valid" {
-				t.Errorf("answer: %v", got)
-			}
-			for _, text := range c.subjectHasAll {
-				if !strings.Contains(got["subject"].(string), text) {
-					t.Errorf("subject %v without %s", got["subject"], text)
-				}
-			}
-			chain := got["chain"].([]any)
-			root := strings.Split(c.authority, "/")[0] + "/root"
-			if len(chain) != 2 || !parse(t, chain[0]).Equal(f.cas[c.authority].Certificate) || !parse(t, chain[1]).Equal(f.cas[root].Certificate) {
-				t.Errorf("chain: %v", chain)
-			}
-			leaf := parse(t, got["pem"])
-			if err := leaf.CheckSignatureFrom(f.cas[c.authority].Certificate); err != nil {
-				t.Error(err)
-			}
-			if leaf.CRLDistributionPoints[0] != "http://pki.test/"+c.authority+".crl" {
-				t.Errorf("CRL address: %v", leaf.CRLDistributionPoints)
-			}
-			want := object{"event.domain": "audit", "event.name": "certificate.issued", "admin.id": adminID, "ca.id": c.authority,
-				"certificate.serial": got["serial"], "certificate.profile": c.body["profile"], "csr.sha256": got["csr_sha256"]}
-			if list := f.events.take(); len(list) != 1 || !same(list[0], want) {
-				t.Errorf("events: %v", list)
-			}
-
-			status, got, raw = f.call(t, admin, "POST", "/admin/v1/certificates/"+got["id"].(string)+"/revocation", object{"reason": "superseded"})
-			if status != http.StatusOK || got["status"] != "revoked" || got["crl_published"] != true {
-				t.Fatalf("%d: %s", status, raw)
-			}
-			crl := testpki.Must(x509.ParseRevocationList(testpki.Must(os.ReadFile(filepath.Join(f.crlDir, c.authority+".crl")))))
-			if !slices.ContainsFunc(crl.RevokedCertificateEntries, func(e x509.RevocationListEntry) bool {
-				return e.SerialNumber.Cmp(leaf.SerialNumber) == 0
-			}) {
-				t.Error("the published CRL does not have it")
-			}
-			list := f.events.take()
-			if len(list) != 2 || list[0]["event.name"] != "certificate.revoked" || list[0]["reason"] != "superseded" ||
-				list[1]["event.name"] != "crl.issued" || list[1]["crl.number"] != crl.Number.String() {
-				t.Errorf("events: %v", list)
-			}
-			status, got, _ = f.call(t, admin, "POST", "/admin/v1/certificates/"+got["id"].(string)+"/revocation", object{"reason": "superseded"})
-			if status != http.StatusConflict || got["error"] != "already_revoked" {
-				t.Errorf("revoked twice: %d %v", status, got)
-			}
+			id, leaf := f.checkIssue(t, c)
+			f.checkRevoke(t, c.authority, id, leaf)
 		})
+	}
+}
+
+func (f fixture) checkIssue(t *testing.T, c issuance) (string, *x509.Certificate) {
+	t.Helper()
+	c.body["csr"] = csr()
+	status, got, raw := f.call(t, f.token(nil), "POST", "/admin/v1/certificates", c.body)
+	if status != http.StatusCreated {
+		t.Fatalf("%d: %s", status, raw)
+	}
+	if got["authority"] != c.authority || got["holder"] != c.holder || got["approved_by"] != adminID || got["status"] != "valid" {
+		t.Errorf("answer: %v", got)
+	}
+	for _, text := range c.subject {
+		if !strings.Contains(got["subject"].(string), text) {
+			t.Errorf("subject %v without %s", got["subject"], text)
+		}
+	}
+	issuing, root := f.cas[c.authority].Certificate, f.cas[strings.Split(c.authority, "/")[0]+"/root"].Certificate
+	if chain := got["chain"].([]any); len(chain) != 2 || !parse(t, chain[0]).Equal(issuing) || !parse(t, chain[1]).Equal(root) {
+		t.Errorf("chain: %v", chain)
+	}
+	leaf := parse(t, got["pem"])
+	if err := leaf.CheckSignatureFrom(issuing); err != nil {
+		t.Error(err)
+	}
+	if leaf.CRLDistributionPoints[0] != "http://pki.test/"+c.authority+".crl" {
+		t.Errorf("CRL address: %v", leaf.CRLDistributionPoints)
+	}
+	want := object{"event.domain": "audit", "event.name": "certificate.issued", "admin.id": adminID, "ca.id": c.authority,
+		"certificate.serial": got["serial"], "certificate.profile": c.body["profile"], "csr.sha256": got["csr_sha256"]}
+	if list := f.events.take(); len(list) != 1 || !same(list[0], want) {
+		t.Errorf("events: %v", list)
+	}
+	return got["id"].(string), leaf
+}
+
+func (f fixture) checkRevoke(t *testing.T, authority, id string, leaf *x509.Certificate) {
+	t.Helper()
+	path, body := "/admin/v1/certificates/"+id+"/revocation", object{"reason": "superseded"}
+	status, got, raw := f.call(t, f.token(nil), "POST", path, body)
+	if status != http.StatusOK || got["status"] != "revoked" || got["crl_published"] != true {
+		t.Fatalf("%d: %s", status, raw)
+	}
+	crl := testpki.Must(x509.ParseRevocationList(testpki.Must(os.ReadFile(filepath.Join(f.crlDir, authority+".crl")))))
+	if !slices.ContainsFunc(crl.RevokedCertificateEntries, func(e x509.RevocationListEntry) bool {
+		return e.SerialNumber.Cmp(leaf.SerialNumber) == 0
+	}) {
+		t.Error("the published CRL does not have it")
+	}
+	list := f.events.take()
+	if len(list) != 2 || list[0]["event.name"] != "certificate.revoked" || list[0]["reason"] != "superseded" ||
+		list[1]["event.name"] != "crl.issued" || list[1]["crl.number"] != crl.Number.String() {
+		t.Errorf("events: %v", list)
+	}
+	if status, got, _ := f.call(t, f.token(nil), "POST", path, body); status != http.StatusConflict || got["error"] != "already_revoked" {
+		t.Errorf("revoked twice: %d %v", status, got)
 	}
 }
 
@@ -350,19 +360,24 @@ func TestRead(t *testing.T) {
 	if status != http.StatusConflict || got["error"] != "offline_ca" {
 		t.Errorf("an issuing CA was revoked: %d %v", status, got)
 	}
-	for _, id := range []string{"00", "x"} {
-		if status, _, _ := f.call(t, admin, "GET", "/admin/v1/certificates/"+id, nil); status != http.StatusNotFound {
-			t.Errorf("certificate %s: %d", id, status)
-		}
-		if status, _, _ := f.call(t, admin, "POST", "/admin/v1/certificates/"+id+"/revocation", object{"reason": "superseded"}); status != http.StatusNotFound {
-			t.Errorf("revocation of %s: %d", id, status)
-		}
-	}
 	if status, _, _ := f.call(t, admin, "POST", "/admin/v1/certificates/00/revocation", object{"why": "x"}); status != http.StatusBadRequest {
 		t.Errorf("a wrong revocation: %d", status)
 	}
 	if status, _, raw := f.call(t, "", "GET", "/health", nil); status != http.StatusOK || !strings.Contains(string(raw), `"status":"pass"}`) {
 		t.Errorf("health: %d %s", status, raw)
+	}
+}
+
+func TestNotInTheRegister(t *testing.T) {
+	f := newFixture(t)
+	for _, id := range []string{"00", "x"} {
+		path := "/admin/v1/certificates/" + id
+		if status, _, _ := f.call(t, f.token(nil), "GET", path, nil); status != http.StatusNotFound {
+			t.Errorf("certificate %s: %d", id, status)
+		}
+		if status, _, _ := f.call(t, f.token(nil), "POST", path+"/revocation", object{"reason": "superseded"}); status != http.StatusNotFound {
+			t.Errorf("revocation of %s: %d", id, status)
+		}
 	}
 }
 

@@ -39,6 +39,11 @@ import (
 
 const scope = "fikua-ca/audit"
 
+const (
+	adminID = attribute.Key("admin.id")
+	caID    = attribute.Key("ca.id")
+)
+
 // Reason of auth.rejected.
 type Reason string
 
@@ -61,8 +66,8 @@ func emit(ctx context.Context, name string, attributes ...attribute.KeyValue) {
 // CertificateIssued, and the functions below, are the catalogue: one per event.
 func CertificateIssued(ctx context.Context, admin, authority, serial string, profile ca.Profile, csr []byte) {
 	emit(ctx, "certificate.issued",
-		attribute.String("admin.id", admin),
-		attribute.String("ca.id", authority),
+		adminID.String(admin),
+		caID.String(authority),
 		attribute.String("certificate.serial", serial),
 		attribute.String("certificate.profile", string(profile)),
 		attribute.String("csr.sha256", hex.EncodeToString(csr)))
@@ -70,15 +75,15 @@ func CertificateIssued(ctx context.Context, admin, authority, serial string, pro
 
 func CertificateRevoked(ctx context.Context, admin, authority, serial string, reason ca.Reason) {
 	emit(ctx, "certificate.revoked",
-		attribute.String("admin.id", admin),
-		attribute.String("ca.id", authority),
+		adminID.String(admin),
+		caID.String(authority),
 		attribute.String("certificate.serial", serial),
 		attribute.String("reason", string(reason)))
 }
 
 func CRLIssued(ctx context.Context, authority string, number *big.Int, entries int) {
 	emit(ctx, "crl.issued",
-		attribute.String("ca.id", authority),
+		caID.String(authority),
 		attribute.String("crl.number", number.String()),
 		attribute.Int("crl.entries", entries))
 }
@@ -86,7 +91,7 @@ func CRLIssued(ctx context.Context, authority string, number *big.Int, entries i
 func AuthRejected(ctx context.Context, reason Reason, admin string) {
 	attributes := []attribute.KeyValue{attribute.String("reason", string(reason))}
 	if admin != "" {
-		attributes = append(attributes, attribute.String("admin.id", admin))
+		attributes = append(attributes, adminID.String(admin))
 	}
 	emit(ctx, "auth.rejected", attributes...)
 	Count(ctx, "request.authenticate", "rejected", string(reason))

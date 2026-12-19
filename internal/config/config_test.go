@@ -8,7 +8,7 @@ import (
 func TestParse(t *testing.T) {
 	env := map[string]string{
 		"DATABASE_URL": "postgres://db/fikua", "OIDC_ISSUER": "https://auth.test/realms/fikua/",
-		"OIDC_JWKS_URL": "http://keycloak/certs", "OIDC_AUDIENCE": "https://console.test", "CRL_DIR": "/crl",
+		"OIDC_JWKS_URL": "http://keycloak/certs", "OIDC_AUDIENCE": "https://console.test", "CRL_DIR": "/crl", "PKI_PUBLIC_URL": "http://pki.test/",
 		"PKCS11_PIN_SANDBOX_QTSP": "1234",
 	}
 	get := func(name string) string { return env[name] }
@@ -16,7 +16,7 @@ func TestParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Issuer != "https://auth.test/realms/fikua" || c.Group != "pki-operators" || c.PublicURL != "http://pki.fikua.com" ||
+	if c.Issuer != "https://auth.test/realms/fikua" || c.Group != "pki-operators" || c.PublicURL != "http://pki.test" ||
 		c.PINs["sandbox-qtsp"] != "1234" || c.Listen != ":8080" {
 		t.Errorf("config: %+v", c)
 	}

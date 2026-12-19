@@ -23,7 +23,9 @@ type Config struct {
 	PKCS11Library string
 	PINs          map[string]string // user PIN of each provider's token, by the token's label
 
-	PublicURL string // where the CA certificates and the CRLs are published
+	// PublicURL is where the CA certificates and the CRLs are published. It is in
+	// every certificate, with http: a validator reads a CRL without TLS.
+	PublicURL string
 	CRLDir    string // the volume that PublicURL serves
 }
 
@@ -42,8 +44,8 @@ func parse(get func(string) string, providers []string) (Config, error) {
 		}
 		return fallback
 	}
-	address := func(name, fallback string) string {
-		v := strings.TrimSuffix(value(name, fallback), "/")
+	address := func(name string) string {
+		v := strings.TrimSuffix(value(name, ""), "/")
 		if v == "" {
 			return v
 		}
@@ -55,15 +57,14 @@ func parse(get func(string) string, providers []string) (Config, error) {
 	c := Config{
 		Listen:        value("LISTEN_ADDR", ":8080"),
 		DatabaseURL:   value("DATABASE_URL", ""),
-		Issuer:        address("OIDC_ISSUER", ""),
-		JWKSURL:       address("OIDC_JWKS_URL", ""),
+		Issuer:        address("OIDC_ISSUER"),
+		JWKSURL:       address("OIDC_JWKS_URL"),
 		Audience:      value("OIDC_AUDIENCE", ""),
 		Group:         value("OIDC_GROUP", "pki-operators"),
 		PKCS11Library: value("PKCS11_LIBRARY", "/usr/lib/softhsm/libsofthsm2.so"),
 		PINs:          make(map[string]string, len(providers)),
-		// In every certificate: the CRLs and the CA certificates are read over http.
-		PublicURL: address("PKI_PUBLIC_URL", "http://pki.fikua.com"),
-		CRLDir:    value("CRL_DIR", ""),
+		PublicURL:     address("PKI_PUBLIC_URL"),
+		CRLDir:        value("CRL_DIR", ""),
 	}
 	for _, provider := range providers {
 		c.PINs[provider] = value("PKCS11_PIN_"+strings.ToUpper(strings.ReplaceAll(provider, "-", "_")), "")

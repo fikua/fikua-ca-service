@@ -72,7 +72,7 @@ The catalogue of audit events is in [`internal/audit`](internal/audit/audit.go).
 | `OIDC_ISSUER`, `OIDC_JWKS_URL`, `OIDC_AUDIENCE` | The tokens that the API accepts | |
 | `OIDC_GROUP` | The administrators' group | `pki-operators` |
 | `CRL_DIR` | Where the CRLs are written: `<provider>/<CA>.crl` | |
-| `PKI_PUBLIC_URL` | Where they are published. It is in every certificate | `http://pki.fikua.com` |
+| `PKI_PUBLIC_URL` | Where they are published: `http://pki.fikua.com`, without TLS. It is in every certificate | |
 | `LISTEN_ADDR` | Address of the API | `:8080` |
 | `OTEL_*` | Telemetry ([convention](https://github.com/fikua/fikua-docs/blob/main/docs/infra/06_design_principles/conv-observability.md)) | Off |
 
