@@ -1,0 +1,27 @@
+Copyright (c) 2026 Oriol Canadés Díez. All rights reserved.
+
+Fikua CA, certification authority service — proprietary software, source available
+
+The source code in this repository is published so that it can be read and
+reviewed. Publishing it does not grant any licence over it.
+
+Without the prior written permission of the copyright holder, you may not:
+
+  1. copy, modify, merge, translate or create derivative works of this
+     software, in whole or in part;
+  2. run, deploy or host this software, or any derivative of it, for any
+     purpose, including offering it to third parties as a service;
+  3. distribute, sublicense, sell or otherwise make it available to others.
+
+Viewing the source on the platform where it is published, and forking it on
+that platform only as that platform's terms of service require, are allowed.
+Contributions submitted to this repository are licensed to the copyright
+holder under the same terms, with the right to relicense them.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
+
+Licensing enquiries: hola@fikua.com
