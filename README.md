@@ -6,7 +6,7 @@ The online certification authority of Fikua Trust: it issues, revokes and publis
 
 ## State
 
-The service and its image are done. It is not in production yet.
+Sandbox · running for the test environments of Fikua Ohvea and other systems. What anyone can see: [trust.fikua.com](https://trust.fikua.com/en/).
 
 | Package | What | State |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ The service and its image are done. It is not in production yet.
 | `internal/service` | Issue, revoke, and the CRLs: every 24 hours and on each revocation, to the volume of `pki.fikua.com` | Done |
 | `internal/api`, `internal/auth`, `internal/audit` | The API for the group `pki-operators`, with its audit events | Done |
 | `Dockerfile` | `ghcr.io/fikua/fikua-ca-service`, with SoftHSM2, for `linux/amd64` | Done |
-| Deployment | `projects/fikua-ca-service` in `fikua-platform-iac` | To do |
+| Deployment | `projects/fikua-ca-service` in `fikua-platform-iac` | Done |
 
 ## Design
 
