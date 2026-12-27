@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/x509"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -176,5 +178,23 @@ func TestNewRefuses(t *testing.T) {
 	other := map[string]*testpki.CA{sealsCA: testpki.NewCA("Other", 5, nil)}
 	if _, err := New(t.Context(), f.store, keysOf(other), "http://pki.test", t.TempDir(), ca.TestDocuments{}, slog.Default()); err == nil {
 		t.Error("a CA with another key")
+	}
+}
+
+// A refused document may be a real one: not even the default logger has it.
+func TestRefusedDocumentIsNotLogged(t *testing.T) {
+	f, err := newFixture(t, personsCA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	before := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(before) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	_, err = f.Issue(t.Context(), "admin", Request{
+		Profile: ca.ProfilePerson, CSR: testpki.CSR(), Person: &ca.Person{Given: "A", Surname: "B", NationalID: "12345678Z"},
+	})
+	if !errors.Is(err, ca.ErrInvalid) || strings.Contains(err.Error()+logs.String(), "12345678") {
+		t.Errorf("error %v, logs %q", err, logs.String())
 	}
 }
