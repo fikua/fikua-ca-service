@@ -106,23 +106,27 @@ func TestAccessNamesTheRegisteredService(t *testing.T) {
 }
 
 func TestFollowRegister(t *testing.T) {
-	f := newAccessFixture(t)
-	named := testpki.Must(f.Issue(t.Context(), "admin", f.request("ohvea", f.address)))
-	plain := testpki.Must(f.Issue(t.Context(), "admin", f.request("ohvea", "")))
-	state := func(e register.Entry) register.Status {
-		return testpki.Must(f.store.Entry(t.Context(), e.ID())).Status(f.now())
-	}
-	for _, status := range []string{registrar.Active, "", "unknown"} {
-		*f.status = status
-		f.followRegister(t.Context())
-		if state(named) != register.Valid {
-			t.Fatalf("revoked with the service %q", status)
-		}
-	}
-	*f.status = registrar.Suspended
-	f.followRegister(t.Context())
-	if state(named) != register.Revoked || state(plain) != register.Valid {
-		t.Errorf("named %v, plain %v", state(named), state(plain))
+	for _, end := range []string{registrar.Suspended, registrar.Revoked} {
+		t.Run(end, func(t *testing.T) {
+			f := newAccessFixture(t)
+			named := testpki.Must(f.Issue(t.Context(), "admin", f.request("ohvea", f.address)))
+			plain := testpki.Must(f.Issue(t.Context(), "admin", f.request("ohvea", "")))
+			state := func(e register.Entry) register.Status {
+				return testpki.Must(f.store.Entry(t.Context(), e.ID())).Status(f.now())
+			}
+			for _, status := range []string{registrar.Active, "", "unknown"} {
+				*f.status = status
+				f.followRegister(t.Context())
+				if state(named) != register.Valid {
+					t.Fatalf("revoked with the service %q", status)
+				}
+			}
+			*f.status = end
+			f.followRegister(t.Context())
+			if state(named) != register.Revoked || state(plain) != register.Valid {
+				t.Errorf("named %v, plain %v", state(named), state(plain))
+			}
+		})
 	}
 }
 
