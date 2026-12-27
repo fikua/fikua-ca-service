@@ -31,6 +31,13 @@ type Config struct {
 	PublicURL string
 	CRLDir    string // the volume that PublicURL serves
 
+	// Registrar is the national register of relying parties; empty: the access
+	// certificates do not name a service.
+	Registrar string
+	// TransparencyLog puts the access certificates of Ohvea in the log. Its key
+	// has to be in the token.
+	TransparencyLog bool
+
 	// TestDocuments that a person can have, besides the ones always allowed.
 	TestDocuments ca.TestDocuments
 }
@@ -93,6 +100,16 @@ func parse(get func(string) string, providers []string) (Config, error) {
 		PINs:          make(map[string]string, len(providers)),
 		PublicURL:     address("PKI_PUBLIC_URL"),
 		CRLDir:        value("CRL_DIR", ""),
+	}
+	if strings.TrimSpace(get("REGISTRAR_URL")) != "" {
+		c.Registrar = address("REGISTRAR_URL")
+	}
+	switch v := strings.TrimSpace(get("TRANSPARENCY_LOG")); v {
+	case "", "0":
+	case "1":
+		c.TransparencyLog = true
+	default:
+		errs = append(errs, errors.New("TRANSPARENCY_LOG must be 1 or 0"))
 	}
 	for _, provider := range providers {
 		c.PINs[provider] = value(pinName(provider), "")

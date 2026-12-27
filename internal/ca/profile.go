@@ -217,6 +217,9 @@ func subjectAltName(c Contact) []asn1.RawValue {
 	for _, email := range c.Emails {
 		names = append(names, generalName(nameEmail, email))
 	}
+	if c.Service != "" {
+		names = append(names, generalName(nameURI, c.Service))
+	}
 	return names
 }
 

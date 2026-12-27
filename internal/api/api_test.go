@@ -112,7 +112,7 @@ func newFixture(t *testing.T) fixture {
 	}
 	log := slog.New(slog.DiscardHandler)
 	keys := func(token, key string) (crypto.Signer, error) { return f.cas[token+"/"+key].Key, nil }
-	authority, err := service.New(t.Context(), store, keys, "http://pki.test", f.crlDir, ca.TestDocuments{}, log)
+	authority, err := service.New(t.Context(), store, keys, "http://pki.test", f.crlDir, ca.TestDocuments{}, service.Options{}, log)
 	if err != nil {
 		t.Fatal(err)
 	}

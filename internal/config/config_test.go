@@ -21,10 +21,19 @@ func TestParse(t *testing.T) {
 		t.Errorf("config: %+v", c)
 	}
 
+	if c.Registrar != "" || c.TransparencyLog {
+		t.Errorf("optional parts are on: %+v", c)
+	}
+	env["REGISTRAR_URL"], env["TRANSPARENCY_LOG"] = "https://registrar.test/", "1"
+	if c, err := parse(get, []string{"sandbox-qtsp"}); err != nil || c.Registrar != "https://registrar.test" || !c.TransparencyLog {
+		t.Errorf("config: %+v, %v", c, err)
+	}
+
 	delete(env, "CRL_DIR")
+	env["TRANSPARENCY_LOG"] = "yes"
 	env["OIDC_JWKS_URL"] = "keycloak"
 	_, err = parse(get, []string{"sandbox-qtsp", "sandbox-access"})
-	for _, name := range []string{"CRL_DIR", "OIDC_JWKS_URL", "PKCS11_PIN_SANDBOX_ACCESS"} {
+	for _, name := range []string{"CRL_DIR", "OIDC_JWKS_URL", "PKCS11_PIN_SANDBOX_ACCESS", "TRANSPARENCY_LOG"} {
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("the error does not name %s: %v", name, err)
 		}

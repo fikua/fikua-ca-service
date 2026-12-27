@@ -215,7 +215,7 @@ func TestRefusedRequests(t *testing.T) {
 	}
 	person := func(p Person) error { _, err := all.IssuePerson(csr, p); return err }
 	access := func(c Contact) error {
-		_, err := all.IssueAccess(csr, "external:rp", legal(), c)
+		_, err := all.IssueAccess(csr, "external:rp", legal(), c, nil)
 		return err
 	}
 	tests := map[string]error{
@@ -240,6 +240,7 @@ func TestRefusedRequests(t *testing.T) {
 		"access without contact":    access(Contact{Host: "rp.example.com"}),
 		"access with a bad host":    access(Contact{Host: "rp.example.com,DNS:evil", Emails: []string{"a@example.com"}}),
 		"access with http contact":  access(Contact{Host: "rp.example.com", URIs: []string{"http://rp.example.com"}}),
+		"access with an http entry": access(Contact{Host: "rp.example.com", Emails: []string{"a@example.com"}, Service: "http://registrar.example/wrp/A/services/b"}),
 		"access with a named email": access(Contact{Host: "rp.example.com", Emails: []string{"A <a@example.com>"}}),
 	}
 	_, tests["profile of another CA"] = seals.IssuePerson(csr, Person{Given: "A", Surname: "B", NationalID: "99999999R"})

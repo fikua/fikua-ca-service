@@ -56,7 +56,7 @@ func newFixture(t *testing.T, ids ...string) (fixture, error) {
 	if _, err := store.Import(t.Context(), s); err != nil {
 		t.Fatal(err)
 	}
-	service, err := New(t.Context(), store, keysOf(issuing), "http://pki.test", t.TempDir(), ca.TestDocuments{}, slog.New(slog.DiscardHandler))
+	service, err := New(t.Context(), store, keysOf(issuing), "http://pki.test", t.TempDir(), ca.TestDocuments{}, Options{}, slog.New(slog.DiscardHandler))
 	return fixture{Service: service, store: store, seals: issuing[sealsCA]}, err
 }
 
@@ -172,11 +172,11 @@ func TestNewRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := New(t.Context(), f.store, keysOf(nil), "http://pki.test", t.TempDir(), ca.TestDocuments{}, slog.Default()); err == nil {
+	if _, err := New(t.Context(), f.store, keysOf(nil), "http://pki.test", t.TempDir(), ca.TestDocuments{}, Options{}, slog.Default()); err == nil {
 		t.Error("a CA without its key")
 	}
 	other := map[string]*testpki.CA{sealsCA: testpki.NewCA("Other", 5, nil)}
-	if _, err := New(t.Context(), f.store, keysOf(other), "http://pki.test", t.TempDir(), ca.TestDocuments{}, slog.Default()); err == nil {
+	if _, err := New(t.Context(), f.store, keysOf(other), "http://pki.test", t.TempDir(), ca.TestDocuments{}, Options{}, slog.Default()); err == nil {
 		t.Error("a CA with another key")
 	}
 }
