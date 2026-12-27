@@ -36,6 +36,7 @@ func New(s *service.Service, store *register.Register, tokens *auth.Verifier, lo
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("GET /admin/v1/me", h.administrator(h.me))
 	mux.HandleFunc("GET /admin/v1/authorities", h.administrator(h.authorities))
+	mux.HandleFunc("GET /admin/v1/test-documents", h.administrator(h.testDocuments))
 	mux.HandleFunc("GET /admin/v1/certificates", h.administrator(h.certificates))
 	mux.HandleFunc("GET /admin/v1/certificates/{id}", h.administrator(h.certificate))
 	mux.HandleFunc("POST /admin/v1/certificates", h.administrator(h.issue))
@@ -229,6 +230,15 @@ func (h *handlers) detail(w http.ResponseWriter, r *http.Request, operation stri
 
 func toPEM(der []byte) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+// testDocuments that a person can have, for the console to say them first.
+func (h *handlers) testDocuments(w http.ResponseWriter, _ *http.Request, _ auth.Administrator) {
+	d := h.service.TestDocuments()
+	h.write(w, http.StatusOK, struct {
+		Documents      []string `json:"documents"`
+		PassportPrefix string   `json:"passport_prefix"`
+	}{d.List(), d.PassportPrefix()})
 }
 
 type entityBody struct {

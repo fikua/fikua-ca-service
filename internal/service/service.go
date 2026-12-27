@@ -71,6 +71,7 @@ type Service struct {
 	authorities map[string]*ca.Authority
 	publicURL   string
 	crlDir      string
+	documents   ca.TestDocuments
 	log         *slog.Logger
 	now         func() time.Time
 
@@ -80,11 +81,12 @@ type Service struct {
 }
 
 // New takes the issuing CAs of the register. All of them must have their key:
-// a CA without it could not renew its CRL.
-func New(ctx context.Context, store *register.Register, keys KeySource, publicURL, crlDir string, log *slog.Logger) (*Service, error) {
+// a CA without it could not renew its CRL. documents are the ones that a person can
+// have.
+func New(ctx context.Context, store *register.Register, keys KeySource, publicURL, crlDir string, documents ca.TestDocuments, log *slog.Logger) (*Service, error) {
 	s := &Service{
 		register: store, authorities: map[string]*ca.Authority{},
-		publicURL: publicURL, crlDir: crlDir, log: log, now: time.Now,
+		publicURL: publicURL, crlDir: crlDir, documents: documents, log: log, now: time.Now,
 	}
 	list, err := store.Authorities(ctx)
 	if err != nil {
@@ -118,6 +120,9 @@ func (s *Service) URL(authority string) string { return s.publicURL + "/" + auth
 
 // Profiles that the CA issues; none for a root.
 func (s *Service) Profiles(authority string) []ca.Profile { return profilesOf(authority) }
+
+// TestDocuments that a person's certificate can have.
+func (s *Service) TestDocuments() ca.TestDocuments { return s.documents }
 
 // Request of a certificate that an administrator has approved. Person is for
 // the two profiles of a person, Legal for the others, and Contact for access.
@@ -173,6 +178,9 @@ func (s *Service) sign(r *Request) (string, *x509.Certificate, error) {
 	var err error
 	switch r.Profile {
 	case ca.ProfilePerson, ca.ProfilePersonCorporate:
+		if err := s.documents.Check(*r.Person); err != nil {
+			return "", nil, err
+		}
 		certificate, err = authority.IssuePerson(r.CSR, *r.Person)
 	case ca.ProfileSeal:
 		certificate, err = authority.IssueSeal(r.CSR, r.Holder, r.Environment, *r.Legal)

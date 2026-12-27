@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/fikua/fikua-ca-service/internal/ca"
 )
 
 // Config is everything the service needs; a missing value stops the start.
@@ -28,6 +30,9 @@ type Config struct {
 	// every certificate, with http: a validator reads a CRL without TLS.
 	PublicURL string
 	CRLDir    string // the volume that PublicURL serves
+
+	// TestDocuments that a person can have, besides the ones always allowed.
+	TestDocuments ca.TestDocuments
 }
 
 // FromEnv reads the configuration for these providers; the error lists every
@@ -91,6 +96,10 @@ func parse(get func(string) string, providers []string) (Config, error) {
 	}
 	for _, provider := range providers {
 		c.PINs[provider] = value(pinName(provider), "")
+	}
+	var err error
+	if c.TestDocuments, err = ca.ParseTestDocuments(get("TEST_DOCUMENTS")); err != nil {
+		errs = append(errs, fmt.Errorf("TEST_DOCUMENTS: %w", err))
 	}
 	return c, errors.Join(errs...)
 }

@@ -112,7 +112,7 @@ func newFixture(t *testing.T) fixture {
 	}
 	log := slog.New(slog.DiscardHandler)
 	keys := func(token, key string) (crypto.Signer, error) { return f.cas[token+"/"+key].Key, nil }
-	authority, err := service.New(t.Context(), store, keys, "http://pki.test", f.crlDir, log)
+	authority, err := service.New(t.Context(), store, keys, "http://pki.test", f.crlDir, ca.TestDocuments{}, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,12 +197,12 @@ type issuance struct {
 
 func TestIssueAndRevoke(t *testing.T) {
 	f := newFixture(t)
-	person := object{"given_name": "Núria", "surname": "Prova", "national_id": "12345678Z"}
-	corporate := object{"given_name": "Núria", "surname": "Prova", "passport": "AB12345", "passport_country": "FR",
+	person := object{"given_name": "Núria", "surname": "Prova", "national_id": "99999999R"}
+	corporate := object{"given_name": "Núria", "surname": "Prova", "passport": "TEST12345", "passport_country": "FR",
 		"entity": object{"name": "Entitat", "id": "VATES-B00000000"}}
 	for name, c := range map[string]issuance{
-		"person":    {object{"profile": "person", "person": person}, "sandbox-qtsp/ca-persons", "p12:console", []string{"IDCES-12345678Z"}},
-		"corporate": {object{"profile": "person_corporate", "person": corporate}, "sandbox-qtsp/ca-persons", "p12:console", []string{"PASFR-AB12345", "O=Entitat"}},
+		"person":    {object{"profile": "person", "person": person}, "sandbox-qtsp/ca-persons", "p12:console", []string{"IDCES-99999999R"}},
+		"corporate": {object{"profile": "person_corporate", "person": corporate}, "sandbox-qtsp/ca-persons", "p12:console", []string{"PASFR-TEST12345", "O=Entitat"}},
 		"seal": {object{"profile": "seal", "environment": "stg", "holder": "fikua-sign:x-stg-001", "legal": legal()},
 			"sandbox-qtsp/ca-seals", "fikua-sign:x-stg-001", []string{"CN=Servei STG (TEST)"}},
 		"wallet": {object{"profile": "wallet", "holder": "external:wallet", "legal": legal()},
@@ -291,7 +291,7 @@ func same(got map[string]string, want object) bool {
 func TestIssueRefuses(t *testing.T) {
 	f := newFixture(t)
 	admin := f.token(nil)
-	person := object{"given_name": "Núria", "surname": "Prova", "national_id": "12345678Z"}
+	person := object{"given_name": "Núria", "surname": "Prova", "national_id": "99999999R"}
 	contact := object{"host": "verifier.test", "uris": []string{"https://verifier.test/help"}}
 	for name, body := range map[string]any{
 		"not JSON":                      "{",
@@ -299,7 +299,7 @@ func TestIssueRefuses(t *testing.T) {
 		"an unknown field":              object{"profile": "person", "person": person, "subject": "CN=x"},
 		"no profile":                    object{"person": person},
 		"a CA":                          object{"profile": "issuing_ca", "legal": legal()},
-		"a person's wrong letter":       object{"profile": "person", "person": object{"given_name": "N", "surname": "P", "national_id": "12345678A"}},
+		"a person's wrong letter":       object{"profile": "person", "person": object{"given_name": "N", "surname": "P", "national_id": "99999999A"}},
 		"a person without data":         object{"profile": "person"},
 		"a person with a holder":        object{"profile": "person", "person": person, "holder": "external:x"},
 		"a corporate without entity":    object{"profile": "person_corporate", "person": person},

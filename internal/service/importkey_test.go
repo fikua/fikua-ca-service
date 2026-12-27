@@ -11,6 +11,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/fikua/fikua-ca-service/internal/ca"
 	"github.com/fikua/fikua-ca-service/internal/testpki"
 	"github.com/fikua/fikua-ca-service/internal/token"
 	"github.com/fikua/fikua-ca-service/internal/token/softhsm"
@@ -80,7 +81,7 @@ func TestImportKey(t *testing.T) {
 		t.Error("the key was imported twice")
 	}
 	if _, err := New(t.Context(), f.store, func(_, key string) (crypto.Signer, error) { return hsm.Key(key) },
-		"http://pki.test", t.TempDir(), f.log); err != nil {
+		"http://pki.test", t.TempDir(), ca.TestDocuments{}, f.log); err != nil {
 		t.Errorf("the service does not start with the token: %v", err)
 	}
 }
