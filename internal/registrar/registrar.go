@@ -49,26 +49,37 @@ func New(base string, client *http.Client) *Client { return &Client{base: base, 
 
 // EntityOf gives the entity that the address of a service names.
 func (c *Client) EntityOf(address string) (string, error) {
+	entity, _, err := c.split(address)
+	return entity, err
+}
+
+func (c *Client) split(address string) (entity, service string, err error) {
 	rest, ours := strings.CutPrefix(address, c.base+"/wrp/")
 	parts := strings.Split(rest, "/")
-	if !ours || len(parts) != 3 || parts[0] == "" || parts[1] != "services" || parts[2] == "" || strings.ContainsAny(rest, "?#") {
-		return "", ErrAddress
+	if !ours || len(parts) != 3 || parts[1] != "services" {
+		return "", "", ErrAddress
 	}
-	entity, err := url.PathUnescape(parts[0])
-	if err != nil {
-		return "", ErrAddress
+	entity, errEntity := url.PathUnescape(parts[0])
+	service, errService := url.PathUnescape(parts[2])
+	// Only one way to write each address: the certificate has it as it is.
+	if errEntity != nil || errService != nil || entity == "" || service == "" || c.address(entity, service) != address {
+		return "", "", ErrAddress
 	}
-	return entity, nil
+	return entity, service, nil
+}
+
+func (c *Client) address(entity, service string) string {
+	return c.base + "/wrp/" + url.PathEscape(entity) + "/services/" + url.PathEscape(service)
 }
 
 // Service at address. The register signs its answer, but the CA trusts the
 // connection: it asks one address of its configuration, with TLS.
 func (c *Client) Service(ctx context.Context, address string) (Service, error) {
-	entity, err := c.EntityOf(address)
+	entity, service, err := c.split(address)
 	if err != nil {
 		return Service{}, err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.address(entity, service), nil)
 	if err != nil {
 		return Service{}, ErrAddress
 	}

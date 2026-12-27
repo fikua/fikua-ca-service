@@ -20,7 +20,9 @@ func TestService(t *testing.T) {
 	defer server.Close()
 	client := New(server.URL, server.Client())
 	address := server.URL + "/wrp/VATES-A/services/portal"
-	jws := func(payload string) string { return "e30." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".c2ln" }
+	jws := func(payload string) string {
+		return "e30." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".c2ln"
+	}
 
 	body = jws(good)
 	service, err := client.Service(t.Context(), address)
@@ -39,7 +41,7 @@ func TestService(t *testing.T) {
 	}
 	for _, other := range []string{
 		"https://other.example/wrp/VATES-A/services/portal", server.URL + "/wrp/VATES-A", server.URL + "/wrp/VATES-A/services/",
-		address + "?x=1", address + "/more", "",
+		address + "?x=1", address + "/more", "", server.URL + "/wrp/%56ATES-A/services/portal", server.URL + "/wrp/../services/portal/..",
 	} {
 		if _, err := client.Service(t.Context(), other); !errors.Is(err, ErrAddress) {
 			t.Errorf("%q: %v", other, err)
