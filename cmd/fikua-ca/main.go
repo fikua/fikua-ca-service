@@ -214,7 +214,7 @@ func serve(ctx context.Context) (err error) {
 		}
 		return t.Key(key)
 	}
-	authority, err := service.New(ctx, store, keys, cfg.PublicURL, cfg.CRLDir, log)
+	authority, err := service.New(ctx, store, keys, cfg.PublicURL, cfg.CRLDir, cfg.TestDocuments, log)
 	if err != nil {
 		return err
 	}
