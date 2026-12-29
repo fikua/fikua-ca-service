@@ -90,7 +90,8 @@ func (d TestDocuments) CheckLegal(holder string, l Legal) error {
 var (
 	// personalID is a DNI (8 digits and a letter), a NIE (X, Y or Z) or the NIF
 	// of a person without them (K, L or M), also with dots, hyphens or spaces.
-	personalID = regexp.MustCompile(`(?:^|[^0-9])([0-9XYZKLM](?:[^0-9A-Z]{0,3}[0-9]){7})[^0-9A-Z]{0,3}([A-Z])(?:[^0-9A-Z]|$)`)
+	// A longer number does not have a DNI, but a digit can go before a letter.
+	personalID = regexp.MustCompile(`((?:^|[^0-9])[0-9]|[XYZKLM])((?:[^0-9A-Z]{0,3}[0-9]){7})[^0-9A-Z]{0,3}([A-Z])(?:[^0-9A-Z]|$)`)
 	// personalNIF is the same at the end of a Spanish entity's identifier. A
 	// company's NIF starts with another letter, so the last one is not checked.
 	personalNIF = regexp.MustCompile(`^[A-Z]{3}ES-(?:.*[^0-9])?([0-9]{8}[A-Z]|[XYZKLM][0-9]{7}[A-Z])$`)
@@ -110,11 +111,12 @@ func (d TestDocuments) checkTexts(texts ...string) error {
 	for _, text := range texts {
 		rest := strings.ToUpper(text)
 		for m := personalID.FindStringSubmatchIndex(rest); m != nil; m = personalID.FindStringSubmatchIndex(rest) {
-			id := separators.ReplaceAllString(rest[m[2]:m[3]], "") + rest[m[4]:m[5]]
+			first := m[3] - 1 // the group can start with what goes before the number
+			id := separators.ReplaceAllString(rest[first:m[5]], "") + rest[m[6]:m[7]]
 			if controlLetter(id[:len(id)-1]) == id[len(id)-1] && !d.allowed(id) {
 				return invalid("a text has the document of a person, and not one of the test documents (GET /admin/v1/test-documents)")
 			}
-			rest = rest[m[2]+1:]
+			rest = rest[first+1:]
 		}
 	}
 	return nil
