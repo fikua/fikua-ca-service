@@ -22,7 +22,7 @@ Sandbox · running for the test environments of Fikua Ohvea and other systems. W
 ## Design
 
 - **The CSR only gives the key.** The CA sets the subject and every extension. Only EC P-256 keys.
-- **Only invented persons.** A person's document must be DNI `99999999R` or `00000000T`, NIE `X0000000T`, a passport that starts with `TEST`, or one of `TEST_DOCUMENTS`. Any other is refused, and neither the answer nor the logs repeat it. Nothing can check that a name is invented: the operator must.
+- **Only invented persons.** A person's document must be DNI `99999999R` or `00000000T`, NIE `X0000000T`, a passport that starts with `TEST`, or one of `TEST_DOCUMENTS`. Any other is refused, and neither the answer nor the logs repeat it. The same for the DNI, NIE or personal NIF (K, L or M) in an entity's identifier, in a name, in the unit or in the holder. Nothing can check that a name is invented: the operator must.
 - **Same certificates as `pki.sh`.** `internal/ca/testdata` has one certificate of each profile, issued by `pki/pki.sh` of `fikua-platform-iac` with throwaway CAs. A test compares the subject and every extension byte by byte.
 - **PKCS#11 with `github.com/miekg/pkcs11`**, directly. `crypto11` has no import of a private key, which the one-time import needs. It requires cgo, so the image is not static.
 - **One session per token.** Signatures wait for each other. A CA signs a few certificates a day.
@@ -45,7 +45,7 @@ For the console's backend, on the internal network only. Every request needs an 
 | --- | --- |
 | `GET /admin/v1/me` | Who the token is |
 | `GET /admin/v1/authorities` | The CAs, what each one issues, and its last CRL |
-| `GET /admin/v1/test-documents` | The documents that a person's certificate can have |
+| `GET /admin/v1/test-documents` | The documents of persons that a certificate can have |
 | `GET /admin/v1/certificates` | The register, the newest first |
 | `GET /admin/v1/certificates/{id}` | One certificate, with its PEM and its chain. `id` is its SHA-256 |
 | `POST /admin/v1/certificates` | Issue from a CSR. The profile and the environment choose the CA |

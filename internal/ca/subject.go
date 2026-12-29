@@ -192,15 +192,23 @@ func validNationalID(id string) bool {
 	if !nationalID.MatchString(id) {
 		return false
 	}
-	digits := id[:len(id)-1]
-	if first := strings.IndexByte("XYZ", digits[0]); first >= 0 {
-		digits = string(rune('0'+first)) + digits[1:]
+	return controlLetter(id[:len(id)-1]) == id[len(id)-1]
+}
+
+// controlLetter of the 8 digits of a DNI, or of a letter and 7 digits: a NIE,
+// or a NIF that starts with K, L or M, whose first letter does not count.
+func controlLetter(digits string) byte {
+	switch first := digits[0]; first {
+	case 'X', 'Y', 'Z':
+		digits = string('0'+first-'X') + digits[1:]
+	case 'K', 'L', 'M':
+		digits = digits[1:]
 	}
 	number := 0
 	for _, d := range digits {
 		number = number*10 + int(d-'0')
 	}
-	return "TRWAGMYFPDXBNJZSQVHLCKE"[number%23] == id[len(id)-1]
+	return "TRWAGMYFPDXBNJZSQVHLCKE"[number%23]
 }
 
 func (l Legal) subject() ([]byte, error) {
