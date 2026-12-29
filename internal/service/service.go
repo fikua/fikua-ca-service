@@ -174,6 +174,11 @@ func (s *Service) sign(r *Request) (string, *x509.Certificate, error) {
 	if !ok {
 		return "", nil, invalid("no CA issues this profile in this environment")
 	}
+	if r.Legal != nil {
+		if err := s.documents.CheckLegal(r.Holder, *r.Legal); err != nil {
+			return "", nil, err
+		}
+	}
 	var certificate *x509.Certificate
 	var err error
 	switch r.Profile {
