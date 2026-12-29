@@ -123,7 +123,7 @@ func newDocumentsFixture(t *testing.T, authorised ca.TestDocuments) documentsFix
 
 	log := slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	keys := func(token, key string) (crypto.Signer, error) { return f.cas[token+"/"+key].Key, nil }
-	authority, err := service.New(t.Context(), store, keys, "http://pki.test", f.crlDir, authorised, log)
+	authority, err := service.New(t.Context(), store, keys, "http://pki.test", f.crlDir, authorised, service.Options{}, log)
 	if err != nil {
 		t.Fatal(err)
 	}

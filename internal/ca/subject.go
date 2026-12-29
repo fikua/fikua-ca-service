@@ -61,6 +61,11 @@ type Contact struct {
 	Host   string
 	URIs   []string
 	Emails []string
+	// Service is the address of the service in the national register: the
+	// identifier of the service and the reference to the register (ARF 3.0,
+	// Reg_33; CIR (EU) 2025/848, annex IV, 3(k)). TS 119 411-8 does not name a
+	// field for them. Empty: the certificate does not have them.
+	Service string
 }
 
 var (
@@ -238,10 +243,12 @@ func (c Contact) check() error {
 		return invalid("a contact is required: a URI or an email (TS 119 411-8, GEN-6.6.1-07)")
 	}
 	for _, uri := range c.URIs {
-		u, err := url.Parse(uri)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || !ascii(uri) {
+		if !webAddress(uri) {
 			return invalid("a contact's URI: an https address")
 		}
+	}
+	if c.Service != "" && !webAddress(c.Service) {
+		return invalid("the service in the register: an https address")
 	}
 	for _, email := range c.Emails {
 		a, err := mail.ParseAddress(email)
@@ -250,6 +257,11 @@ func (c Contact) check() error {
 		}
 	}
 	return nil
+}
+
+func webAddress(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && u.Scheme == "https" && u.Hostname() != "" && ascii(s)
 }
 
 // ascii: an IA5String without control characters or spaces.

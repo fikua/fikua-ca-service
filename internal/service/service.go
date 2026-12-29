@@ -23,7 +23,9 @@ import (
 
 	"github.com/fikua/fikua-ca-service/internal/audit"
 	"github.com/fikua/fikua-ca-service/internal/ca"
+	"github.com/fikua/fikua-ca-service/internal/ctlog"
 	"github.com/fikua/fikua-ca-service/internal/register"
+	"github.com/fikua/fikua-ca-service/internal/registrar"
 )
 
 // The issuing CAs, by their identifier in the register: <provider>/<folder>.
@@ -74,19 +76,27 @@ type Service struct {
 	documents   ca.TestDocuments
 	log         *slog.Logger
 	now         func() time.Time
+	options     Options
 
 	// publishing: a CRL is published before the next one of any CA is signed, so
 	// an older one never replaces a later one.
 	publishing sync.Mutex
 }
 
+// Options of the access certificates. Only those of the Ohvea environment use
+// them: the certificates of EUDIStack do not change.
+type Options struct {
+	Registrar *registrar.Client // nil: a certificate cannot name a service
+	Log       *ctlog.Log        // nil: the certificates have no proof of a log
+}
+
 // New takes the issuing CAs of the register. All of them must have their key:
 // a CA without it could not renew its CRL. documents are the ones that a person can
 // have.
-func New(ctx context.Context, store *register.Register, keys KeySource, publicURL, crlDir string, documents ca.TestDocuments, log *slog.Logger) (*Service, error) {
+func New(ctx context.Context, store *register.Register, keys KeySource, publicURL, crlDir string, documents ca.TestDocuments, options Options, log *slog.Logger) (*Service, error) {
 	s := &Service{
 		register: store, authorities: map[string]*ca.Authority{},
-		publicURL: publicURL, crlDir: crlDir, documents: documents, log: log, now: time.Now,
+		publicURL: publicURL, crlDir: crlDir, documents: documents, options: options, log: log, now: time.Now,
 	}
 	list, err := store.Authorities(ctx)
 	if err != nil {
@@ -141,7 +151,7 @@ func invalid(text string) error { return fmt.Errorf("%w: %s", ca.ErrInvalid, tex
 // Issue a certificate and register it. The profile and the environment choose
 // the CA.
 func (s *Service) Issue(ctx context.Context, admin string, r Request) (register.Entry, error) {
-	id, certificate, err := s.sign(&r)
+	id, certificate, err := s.sign(ctx, &r)
 	if err != nil {
 		return register.Entry{}, err
 	}
@@ -156,7 +166,7 @@ func (s *Service) Issue(ctx context.Context, admin string, r Request) (register.
 	return entry, nil
 }
 
-func (s *Service) sign(r *Request) (string, *x509.Certificate, error) {
+func (s *Service) sign(ctx context.Context, r *Request) (string, *x509.Certificate, error) {
 	if err := r.check(); err != nil {
 		return "", nil, err
 	}
@@ -192,7 +202,10 @@ func (s *Service) sign(r *Request) (string, *x509.Certificate, error) {
 	case ca.ProfileWallet:
 		certificate, err = authority.IssueWallet(r.CSR, r.Holder, r.Environment, *r.Legal)
 	case ca.ProfileAccess:
-		certificate, err = authority.IssueAccess(r.CSR, r.Holder, *r.Legal, *r.Contact)
+		if err := s.checkRegistered(ctx, r); err != nil {
+			return "", nil, err
+		}
+		certificate, err = authority.IssueAccess(r.CSR, r.Holder, *r.Legal, *r.Contact, s.timestamp(ctx, r.Environment))
 	}
 	return id, certificate, err
 }
@@ -276,16 +289,20 @@ func (s *Service) renew(ctx context.Context, id string) error {
 
 // publish writes the CRL whole or not at all: a validator can read it at any time.
 func (s *Service) publish(id string, der []byte) error {
-	file := filepath.Join(s.crlDir, filepath.FromSlash(id)+".crl")
+	return s.write(filepath.FromSlash(id)+".crl", der)
+}
+
+func (s *Service) write(name string, content []byte) error {
+	file := filepath.Join(s.crlDir, name)
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil { //nolint:gosec // Public by design.
-		return fmt.Errorf("publish the CRL: %w", err)
+		return fmt.Errorf("publish %s: %w", name, err)
 	}
 	temporary := file + ".new"
-	if err := os.WriteFile(temporary, der, 0o644); err != nil { //nolint:gosec // Public by design.
-		return fmt.Errorf("publish the CRL: %w", err)
+	if err := os.WriteFile(temporary, content, 0o644); err != nil { //nolint:gosec // Public by design.
+		return fmt.Errorf("publish %s: %w", name, err)
 	}
 	if err := os.Rename(temporary, file); err != nil {
-		return fmt.Errorf("publish the CRL: %w", err)
+		return fmt.Errorf("publish %s: %w", name, err)
 	}
 	return nil
 }
@@ -331,7 +348,8 @@ func (s *Service) restore(a register.Authority) error {
 	return s.publish(a.ID, a.CRL.Raw)
 }
 
-// Run keeps the CRLs fresh until the context ends.
+// Run keeps the CRLs and the log fresh, and follows the register, until the
+// context ends.
 func (s *Service) Run(ctx context.Context) {
 	ticker := time.NewTicker(checkEvery)
 	defer ticker.Stop()
@@ -352,6 +370,11 @@ func (s *Service) scheduled(ctx context.Context) {
 	if err := s.Refresh(ctx); err != nil && ctx.Err() == nil {
 		span.SetStatus(codes.Error, "crl_failed")
 		s.failed(ctx, "", err)
+	}
+	s.followRegister(ctx)
+	if err := s.publishLog(ctx); err != nil && ctx.Err() == nil {
+		span.SetStatus(codes.Error, "log_failed")
+		s.log.ErrorContext(ctx, "transparency log not published", "error.type", "log_failed", "error.message", err.Error())
 	}
 }
 

@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"crypto"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -24,8 +25,10 @@ import (
 	"github.com/fikua/fikua-ca-service/internal/api"
 	"github.com/fikua/fikua-ca-service/internal/auth"
 	"github.com/fikua/fikua-ca-service/internal/config"
+	"github.com/fikua/fikua-ca-service/internal/ctlog"
 	"github.com/fikua/fikua-ca-service/internal/pkifolder"
 	"github.com/fikua/fikua-ca-service/internal/register"
+	"github.com/fikua/fikua-ca-service/internal/registrar"
 	"github.com/fikua/fikua-ca-service/internal/service"
 	"github.com/fikua/fikua-ca-service/internal/telemetry"
 	"github.com/fikua/fikua-ca-service/internal/token"
@@ -35,6 +38,7 @@ const usage = `usage:
   fikua-ca serve                          the API and the CRLs (README, configuration)
   fikua-ca healthcheck                    GET /health of the service in this container
   fikua-ca import-key <provider>/<CA>     put the CA's key (PEM, standard input) in its token
+  fikua-ca create-log-key                 make the key of the transparency log in the token
   fikua-ca check-register <pki folder>    read and cross-check the folder; no database
   fikua-ca import-register <pki folder>   the same, and import it (DATABASE_URL)`
 
@@ -56,6 +60,8 @@ func run(ctx context.Context, args []string) error {
 		return healthcheck(ctx)
 	case len(args) == 2 && args[0] == "import-key":
 		return importKey(ctx, args[1])
+	case len(args) == 1 && args[0] == "create-log-key":
+		return createLogKey()
 	case len(args) == 2 && args[0] == "check-register":
 		_, err := readFolder(args[1])
 		return err
@@ -146,6 +152,51 @@ func importKey(ctx context.Context, id string) error {
 	return nil
 }
 
+// createLogKey makes the key of the log, once, and prints the public one: the
+// wallets need it.
+func createLogKey() (err error) {
+	library, pin, err := config.Token(service.LogToken)
+	if err != nil {
+		return err
+	}
+	module, err := token.Load(library)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = module.Close() }()
+	hsm, err := module.Open(service.LogToken, pin)
+	if err != nil {
+		return err
+	}
+	key, err := hsm.Generate(service.LogKey)
+	if err != nil {
+		return err
+	}
+	log, err := ctlog.New(key)
+	if err != nil {
+		return err
+	}
+	fmt.Println(base64.StdEncoding.EncodeToString(log.PublicKey()))
+	return nil
+}
+
+// options of the access certificates, from the configuration.
+func options(cfg config.Config, keys service.KeySource) (service.Options, error) {
+	var o service.Options
+	if cfg.Registrar != "" {
+		o.Registrar = registrar.New(cfg.Registrar, telemetry.HTTPClient(10*time.Second))
+	}
+	if !cfg.TransparencyLog {
+		return o, nil
+	}
+	key, err := keys(service.LogToken, service.LogKey)
+	if err != nil {
+		return o, fmt.Errorf("key of the transparency log: %w", err)
+	}
+	o.Log, err = ctlog.New(key)
+	return o, err
+}
+
 // healthcheck is the image's HEALTHCHECK (DEP-10): 200 is healthy.
 func healthcheck(ctx context.Context) error {
 	_, port, err := net.SplitHostPort(config.Listen())
@@ -214,7 +265,11 @@ func serve(ctx context.Context) (err error) {
 		}
 		return t.Key(key)
 	}
-	authority, err := service.New(ctx, store, keys, cfg.PublicURL, cfg.CRLDir, cfg.TestDocuments, log)
+	access, err := options(cfg, keys)
+	if err != nil {
+		return err
+	}
+	authority, err := service.New(ctx, store, keys, cfg.PublicURL, cfg.CRLDir, cfg.TestDocuments, access, log)
 	if err != nil {
 		return err
 	}

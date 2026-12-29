@@ -269,6 +269,8 @@ type issueBody struct {
 		Host   string   `json:"host"`
 		URIs   []string `json:"uris"`
 		Emails []string `json:"emails"`
+		// Service is its address in the national register.
+		Service string `json:"service"`
 	} `json:"contact"`
 }
 
@@ -294,7 +296,7 @@ func (b issueBody) request() (service.Request, error) {
 		}
 	}
 	if c := b.Contact; c != nil {
-		r.Contact = &ca.Contact{Host: c.Host, URIs: c.URIs, Emails: c.Emails}
+		r.Contact = &ca.Contact{Host: c.Host, URIs: c.URIs, Emails: c.Emails, Service: c.Service}
 	}
 	return r, nil
 }

@@ -9,6 +9,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
 	"fmt"
 	"math/big"
@@ -60,7 +61,7 @@ func (a *Authority) IssuePerson(csr []byte, p Person) (*x509.Certificate, error)
 	if p.Entity != nil {
 		profile = ProfilePersonCorporate
 	}
-	return a.issue(profile, csr, subject, nil)
+	return a.issue(profile, csr, subject, nil, nil)
 }
 
 // IssueSeal issues an electronic seal. With an environment, the common name
@@ -89,12 +90,16 @@ func (a *Authority) issueLegal(profile Profile, csr []byte, holder string, env E
 	if err != nil {
 		return nil, err
 	}
-	return a.issue(profile, csr, subject, nil)
+	return a.issue(profile, csr, subject, nil, nil)
 }
 
+// Timestamp puts a certificate that is about to be signed (its TBS) in the
+// transparency log, and gives the extension with the proof.
+type Timestamp func(tbs []byte, issuer *x509.Certificate) (pkix.Extension, error)
+
 // IssueAccess issues a wallet-relying party access certificate. The environment
-// is the CA's: each one has its own.
-func (a *Authority) IssueAccess(csr []byte, holder string, l Legal, c Contact) (*x509.Certificate, error) {
+// is the CA's: each one has its own. With a nil timestamp it has no proof of a log.
+func (a *Authority) IssueAccess(csr []byte, holder string, l Legal, c Contact, timestamp Timestamp) (*x509.Certificate, error) {
 	if err := checkHolder(holder); err != nil {
 		return nil, err
 	}
@@ -105,12 +110,12 @@ func (a *Authority) IssueAccess(csr []byte, holder string, l Legal, c Contact) (
 	if err != nil {
 		return nil, err
 	}
-	return a.issue(ProfileAccess, csr, subject, &c)
+	return a.issue(ProfileAccess, csr, subject, &c, timestamp)
 }
 
 // issue signs a certificate. The CSR only gives the key: its subject and its
 // requested extensions are ignored.
-func (a *Authority) issue(profile Profile, csr, subject []byte, contact *Contact) (*x509.Certificate, error) {
+func (a *Authority) issue(profile Profile, csr, subject []byte, contact *Contact, timestamp Timestamp) (*x509.Certificate, error) {
 	if !slices.Contains(a.profiles, profile) {
 		return nil, invalid("%s does not issue the profile %s", a.certificate.Subject.CommonName, profile)
 	}
@@ -136,17 +141,49 @@ func (a *Authority) issue(profile Profile, csr, subject []byte, contact *Contact
 	if to.After(a.certificate.NotAfter) {
 		return nil, fmt.Errorf("%s expires before the certificate would", a.certificate.Subject.CommonName)
 	}
-	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+	template := &x509.Certificate{
 		SerialNumber:    serial,
 		RawSubject:      subject,
 		NotBefore:       from,
 		NotAfter:        to,
 		ExtraExtensions: list,
-	}, a.certificate, key, a.key)
+	}
+	if timestamp != nil {
+		tbs, err := a.unsigned(template, key)
+		if err != nil {
+			return nil, err
+		}
+		proof, err := timestamp(tbs, a.certificate)
+		if err != nil {
+			return nil, fmt.Errorf("log the certificate: %w", err)
+		}
+		template.ExtraExtensions = append(template.ExtraExtensions, proof)
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, a.certificate, key, a.key)
 	if err != nil {
 		return nil, fmt.Errorf("sign the certificate: %w", err)
 	}
 	return x509.ParseCertificate(der)
+}
+
+// unsigned is the TBS of the certificate. A throw-away key signs it, so the CA
+// never signs a certificate without its proof.
+func (a *Authority) unsigned(template *x509.Certificate, key *ecdsa.PublicKey) ([]byte, error) {
+	temporary, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("prepare the certificate: %w", err)
+	}
+	issuer := *a.certificate
+	issuer.PublicKey = &temporary.PublicKey
+	der, err := x509.CreateCertificate(rand.Reader, template, &issuer, key, temporary)
+	if err != nil {
+		return nil, fmt.Errorf("prepare the certificate: %w", err)
+	}
+	certificate, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, fmt.Errorf("prepare the certificate: %w", err)
+	}
+	return certificate.RawTBSCertificate, nil
 }
 
 // requestedKey is the public key of a DER CSR, after its proof of possession.

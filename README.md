@@ -15,6 +15,8 @@ Sandbox · running for the test environments of Fikua Ohvea and other systems. W
 | `internal/register` | Every certificate, its state and who approved it, and the CRL numbers (PostgreSQL, schema `pki`) | Done |
 | `internal/pkifolder` | The register of `pki.sh`, read from its files for the import | Done |
 | `internal/service` | Issue, revoke, and the CRLs: every 24 hours and on each revocation, to the volume of `pki.fikua.com` | Done |
+| `internal/registrar` | Reads the national register of relying parties: an access certificate can name one of its services | Done |
+| `internal/ctlog` | The transparency log of the access certificates of Ohvea, with the structures of RFC 6962 | Done |
 | `internal/api`, `internal/auth`, `internal/audit` | The API for the group `pki-operators`, with its audit events | Done |
 | `Dockerfile` | `ghcr.io/fikua/fikua-ca-service`, with SoftHSM2, for `linux/amd64` | Done |
 | Deployment | `projects/fikua-ca-service` in `fikua-platform-iac` | Done |
@@ -59,7 +61,7 @@ The body of an issuance has `profile`, `csr` (PEM) and the data of the profile:
 | `person` | `person`: `given_name`, `surname`, and `national_id` or `passport` with `passport_country` |
 | `person_corporate` | The same, and `person.entity`: `name`, `id` |
 | `seal`, `wallet` | `holder`, `legal`: `country`, `entity`, `unit`, `common_name`; optional `environment` |
-| `access` | `environment`, `holder`, `legal`, and `contact`: `host`, `uris`, `emails` |
+| `access` | `environment`, `holder`, `legal`, and `contact`: `host`, `uris`, `emails`; optional `service`: its address in the national register |
 
 The catalogue of audit events is in [`internal/audit`](internal/audit/audit.go).
 
@@ -77,10 +79,34 @@ The catalogue of audit events is in [`internal/audit`](internal/audit/audit.go).
 | `CRL_DIR` | Where the CRLs are written: `<provider>/<CA>.crl` | |
 | `PKI_PUBLIC_URL` | Where they are published: `http://pki.fikua.com`, without TLS. It is in every certificate | |
 | `TEST_DOCUMENTS` | Optional. Documents of test persons, authorised besides the ones always allowed: `IDCES-<DNI or NIE>` or `PAS<country>-<number>`, separated by commas | |
+| `REGISTRAR_URL` | Optional. The national register of relying parties, without a final slash. Without it no certificate can name a service | |
+| `TRANSPARENCY_LOG` | Optional. `1` puts the access certificates of the environment `ohvea` in the log. Its key must exist | `0` |
 | `LISTEN_ADDR` | Address of the API | `:8080` |
 | `OTEL_*` | Telemetry ([convention](https://github.com/fikua/fikua-docs/blob/main/docs/infra/06_design_principles/conv-observability.md)) | Off |
 
 At its first start the service signs every CRL older than 24 hours. From then on, `pki.sh` must not issue from these CAs.
+
+## Access certificates of Ohvea
+
+Both parts are optional. Without them, and in the other environments, an access certificate does not change.
+
+**The service in the register.** ETSI TS 119 411-8 has no field for the identifier of the service, which the ARF 3.0 asks for (Reg_33). The certificate has these data:
+
+| Data of the register | Field |
+| --- | --- |
+| Legal name and identifier of the entity | `organizationName`, `organizationIdentifier` |
+| Trade name of the service | `commonName` |
+| Identifier of the service, and which register has it | A URI of `subjectAltName`: `<register>/wrp/<entity>/services/<service>` |
+
+The CA asks the register before it issues. It refuses a service that is not active, or a name that is not the same. Every 10 minutes it asks again, and it revokes the certificates of a suspended or revoked service (`privilegeWithdrawn`). In the register of certificates, who approved that revocation is `registrar`. A register that does not answer, or that does not have the service, revokes nothing.
+
+**The transparency log.** Before the CA signs a certificate, the log keeps it and signs a timestamp, which goes in the certificate (extension `1.3.6.1.4.1.11129.2.4.2`). `CRL_DIR/transparency-log.json` has every entry and the signed tree. It also says which certificate each entry became. An access certificate with a timestamp that is not in the log is an error in the service's log.
+
+The log is a part of the CA, with its own key: it shows how the check works, but it is not independent. It does not have the HTTP API of RFC 6962. Create the key once; the command prints the public key that the wallets need:
+
+```bash
+PKCS11_PIN_SANDBOX_ACCESS=… fikua-ca create-log-key
+```
 
 ## Import of the register
 
